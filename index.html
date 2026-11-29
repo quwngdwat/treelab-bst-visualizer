@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đề 7: Cây nhị phân tìm kiếm và Cây cân bằng — Báo cáo & Trực quan hóa</title>
+  <link rel="stylesheet" href="style.css" />
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="topbar no-print">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">ĐỀ 7 ★★</span>
+        <div>
+          <h1 class="brand-title">Cây nhị phân tìm kiếm &amp; Cây cân bằng</h1>
+          <div class="brand-sub">BST · AVL · Đỏ-Đen · Splay — Trực quan hóa, Kiểm thử, Thực nghiệm &amp; Báo cáo học thuật</div>
+        </div>
+      </div>
+      <nav class="nav-tabs" aria-label="Điều hướng chính">
+        <button class="nav-tab active" data-tab="visualizer">Trực quan hóa</button>
+        <button class="nav-tab" data-tab="tests">Kiểm thử &amp; Bộ test</button>
+        <button class="nav-tab" data-tab="benchmark">Thực nghiệm &amp; Đồ thị</button>
+        <button class="nav-tab" data-tab="report">Báo cáo (8 mục)</button>
+        <button class="nav-tab" data-tab="slides">Slide trình bày</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ===================================================================
+         TAB 1: TRỰC QUAN HÓA TỪNG BƯỚC
+         =================================================================== -->
+    <section id="tab-visualizer" class="tab-panel active">
+      <div class="card">
+        <h2 class="section-heading">Trực quan hóa Từng bước Các thao tác trên Cây</h2>
+        <p class="section-lead">
+          Mô phỏng trực tiếp quá trình tìm kiếm, chèn, xóa, xoay cân bằng (LL, RR, LR, RL), đổi màu Đỏ-Đen, Splay (Zig, Zig-Zig, Zig-Zag) và 4 phép duyệt cây.
+        </p>
+
+        <div class="viz-toolbar">
+          <div>
+            <div class="label-upper">Chọn cấu trúc cây</div>
+            <div id="viz-algo-pills" class="pill-group">
+              <button class="pill-btn active" data-algo="bst">BST thường</button>
+              <button class="pill-btn" data-algo="avl">Cây AVL</button>
+              <button class="pill-btn" data-algo="rb">Cây Đỏ-Đen</button>
+              <button class="pill-btn" data-algo="splay">Cây Splay</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="label-upper">Kịch bản minh họa nhanh</div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+              <button id="preset-balanced" class="btn btn-sm">BST cân đối (7 nút)</button>
+              <button id="preset-sorted" class="btn btn-sm">Dãy tăng dần 1..7</button>
+              <button id="preset-avl-lr" class="btn btn-sm">AVL xoay kép LR</button>
+              <button id="preset-rb-demo" class="btn btn-sm">Đỏ-Đen Fixup</button>
+              <button id="preset-splay-deep" class="btn btn-sm">Splay kéo sâu 1</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="viz-controls-row">
+          <input id="viz-key-input" class="input" type="number" placeholder="Nhập khóa (VD: 45)" style="width:155px;" value="45" />
+          <button id="viz-insert" class="btn btn-emerald">Chèn (Insert)</button>
+          <button id="viz-search" class="btn btn-primary">Tìm kiếm (Search)</button>
+          <button id="viz-delete" class="btn btn-rose">Xóa (Delete)</button>
+
+          <span style="width:1px; height:26px; background:var(--border); margin:0 4px;"></span>
+
+          <button class="btn btn-sm" data-trav="preorder">Duyệt Tiền tự (NLR)</button>
+          <button class="btn btn-sm" data-trav="inorder">Duyệt Trung tự (LNR)</button>
+          <button class="btn btn-sm" data-trav="postorder">Duyệt Hậu tự (LRN)</button>
+          <button class="btn btn-sm" data-trav="levelorder">Duyệt Theo mức (BFS)</button>
+        </div>
+
+        <div class="viz-controls-row" style="justify-content:space-between;">
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+            <button id="viz-reset-step" class="btn btn-violet btn-sm">Đặt lại bước</button>
+            <button id="viz-prev" class="btn btn-sm">← Bước trước</button>
+            <button id="viz-next" class="btn btn-emerald btn-sm">Bước tiếp theo →</button>
+            <button id="viz-play" class="btn btn-primary btn-sm">Tự động chạy</button>
+            <label class="muted" style="display:inline-flex; align-items:center; gap:6px; margin-left:6px;">
+              Tốc độ:
+              <select id="viz-speed" class="input" style="padding:4px 8px; font-size:12.5px;">
+                <option value="1100">Chậm (1.1s)</option>
+                <option value="650" selected>Vừa (0.65s)</option>
+                <option value="280">Nhanh (0.28s)</option>
+              </select>
+            </label>
+          </div>
+          <button id="viz-clear" class="btn btn-sm">Xóa rỗng cây</button>
+        </div>
+
+        <div class="viz-banner">
+          <span id="viz-message">Sẵn sàng mô phỏng.</span>
+          <span id="viz-step-counter" class="step-badge">Bước 1 / 1</span>
+        </div>
+
+        <div class="viz-grid">
+          <div>
+            <div class="svg-stage">
+              <svg id="viz-svg" viewBox="0 0 800 320" role="img" aria-label="Sơ đồ cây trực quan"></svg>
+            </div>
+
+            <div class="stats-strip">
+              <div class="stat-box">
+                <div id="stat-size" class="stat-val">0</div>
+                <div class="stat-lbl">Số nút (n)</div>
+              </div>
+              <div class="stat-box">
+                <div id="stat-height" class="stat-val">-1</div>
+                <div class="stat-lbl">Chiều cao (h)</div>
+              </div>
+              <div class="stat-box">
+                <div id="stat-comps" class="stat-val">0</div>
+                <div class="stat-lbl">Phép so sánh</div>
+              </div>
+              <div class="stat-box">
+                <div id="stat-rots" class="stat-val">0</div>
+                <div class="stat-lbl">Phép xoay</div>
+              </div>
+            </div>
+
+            <div style="margin-top:14px;">
+              <div class="label-upper">Kết quả duyệt cây</div>
+              <div id="viz-traversal-out" class="trav-output">
+                <span class="muted">Chọn một phép duyệt ở trên để xem thứ tự thăm nút.</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="label-upper">Mã giả &amp; Theo dõi dòng lệnh</div>
+            <div id="viz-pseudo" class="pseudo-box"></div>
+            <div class="callout callout-info" style="margin-top:14px; font-size:13px;">
+              <b>Chú thích ký hiệu:</b><br />
+              • Vòng tím: nút đang xét / tìm thấy.<br />
+              • Viền vàng nét đứt: các nút tham gia phép xoay / Splay.<br />
+              • Với AVL: <code>h</code> là chiều cao nút, <code>bf = h(L) - h(R)</code>.<br />
+              • Quy ước chiều cao: cây rỗng = <code>-1</code>, 1 nút = <code>0</code> (số cạnh).
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         TAB 2: KIỂM THỬ TÍNH ĐÚNG & SINH BỘ TEST
+         =================================================================== -->
+    <section id="tab-tests" class="tab-panel">
+      <div class="card">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px;">
+          <div>
+            <h2 class="section-heading" style="margin-bottom:4px;">Bộ kiểm thử tính đúng (Correctness Test Suite)</h2>
+            <p class="section-lead" style="margin:0;">
+              Bao gồm bộ test nhỏ có đáp án đã biết (Unit Tests) và kiểm thử ngẫu nhiên 1.200 thao tác hỗn hợp đối chiếu với Oracle <code>Set</code> + kiểm tra bất biến cấu trúc.
+            </p>
+          </div>
+          <button id="btn-run-tests" class="btn btn-primary">Chạy lại toàn bộ kiểm thử</button>
+        </div>
+
+        <div id="tests-summary" style="margin-bottom:14px;"></div>
+
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Tên ca kiểm thử</th>
+                <th>Phân loại</th>
+                <th>Trạng thái</th>
+                <th>Thời gian</th>
+                <th>Chi tiết xác minh</th>
+              </tr>
+            </thead>
+            <tbody id="tests-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="section-heading">Bộ sinh dữ liệu Test tất định (Seeded Dataset Generator)</h2>
+        <p class="section-lead">
+          Sử dụng thuật toán PRNG <b>Mulberry32</b> với seed cố định để sinh bộ test tái tạo được theo yêu cầu nộp bài (định dạng dòng 1 là <code>n</code>, dòng 2 là <code>n</code> khóa).
+        </p>
+
+        <div class="viz-controls-row">
+          <label class="muted">Kích thước n:
+            <select id="ds-size" class="input">
+              <option value="100">100</option>
+              <option value="250">250</option>
+              <option value="500">500</option>
+              <option value="1000" selected>1.000</option>
+              <option value="2000">2.000</option>
+              <option value="4000">4.000</option>
+              <option value="8000">8.000</option>
+              <option value="12000">12.000</option>
+              <option value="20000">20.000</option>
+            </select>
+          </label>
+          <label class="muted">Phân bố dữ liệu:
+            <select id="ds-pattern" class="input">
+              <option value="random">Ngẫu nhiên (Fisher-Yates)</option>
+              <option value="sorted">Đã sắp xếp tăng dần (Worst-case BST)</option>
+              <option value="reverse">Sắp xếp giảm dần (Worst-case BST)</option>
+              <option value="nearly_sorted">Gần như đã sắp xếp (5% hoán vị)</option>
+            </select>
+          </label>
+          <label class="muted">Seed cố định:
+            <input id="ds-seed" class="input" type="number" value="20260707" style="width:125px;" />
+          </label>
+          <button id="btn-gen-dataset" class="btn btn-primary">Sinh xem trước</button>
+          <button id="btn-dl-dataset" class="btn btn-emerald">Tải tệp test (.txt)</button>
+        </div>
+
+        <pre id="dataset-preview" style="background:#0f172a; color:#e2e8f0; padding:14px; border-radius:10px; overflow-x:auto; font-size:12.5px;"></pre>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         TAB 3: THỰC NGHIỆM & ĐỒ THỊ ĐỘ PHỨC TẠP
+         =================================================================== -->
+    <section id="tab-benchmark" class="tab-panel">
+      <div class="card">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-start; gap:14px;">
+          <div>
+            <h2 class="section-heading">Thực nghiệm Đo thời gian &amp; Chiều cao cây (9 mức kích thước × 5 lần chạy)</h2>
+            <p class="section-lead" style="margin-bottom:8px;">
+              Mặc định hiển thị số liệu đo thực tế đã ghi nhận sẵn (từ <code>n = 100</code> đến <code>20.000</code>, seed <code>20260707</code>). Bạn có thể bấm chạy lại trực tiếp ngay trên trình duyệt để kiểm chứng.
+            </p>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button id="btn-run-live-bench" class="btn btn-primary">Chạy lại thực nghiệm trên trình duyệt</button>
+            <button id="btn-cancel-bench" class="btn btn-rose" style="display:none;">Dừng chạy</button>
+            <button id="btn-download-csv" class="btn btn-emerald">Tải số liệu thô (.CSV)</button>
+          </div>
+        </div>
+
+        <div id="bench-progress-wrap" style="display:none; margin-top:10px;">
+          <div class="progress-track"><div id="bench-progress-fill" class="progress-fill"></div></div>
+          <div id="bench-progress-text" class="muted"></div>
+        </div>
+
+        <div class="viz-controls-row" style="margin-top:14px; margin-bottom:4px;">
+          <label class="muted">Thứ tự chèn khóa:
+            <select id="bench-order" class="input">
+              <option value="sorted" selected>Đã sắp xếp tăng dần (Worst-case BST)</option>
+              <option value="random">Ngẫu nhiên (Average-case)</option>
+            </select>
+          </label>
+          <label class="muted">Thang trục tung đồ thị tổng hợp:
+            <select id="bench-yscale" class="input">
+              <option value="log" selected>Thang Logarit (log₁₀) — khuyên dùng khi chênh bậc</option>
+              <option value="linear">Thang Tuyến tính</option>
+            </select>
+          </label>
+          <label class="muted">Đại lượng đo:
+            <select id="bench-metric" class="input">
+              <option value="timeMean" selected>Thời gian thực thi (ms)</option>
+              <option value="compMean">Số phép so sánh cơ bản</option>
+            </select>
+          </label>
+          <label class="muted" style="display:inline-flex; align-items:center; gap:6px;">
+            <input id="bench-include-skewed" type="checkbox" />
+            Hiện chiều cao suy biến (BST/Splay = n-1) ở chế độ Đã sắp xếp
+          </label>
+        </div>
+      </div>
+
+      <!-- Comparison Charts -->
+      <div class="charts-grid-2" style="margin-bottom:20px;">
+        <div class="chart-card">
+          <div class="chart-wrap">
+            <canvas id="chart-compare"></canvas>
+            <div id="tip-compare" class="chart-tooltip"></div>
+          </div>
+          <div class="chart-actions">
+            <span class="fit-badge">Đồ thị so sánh chung 4 giải thuật</span>
+            <button class="btn btn-sm" data-png-target="chart-compare">Tải PNG</button>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-wrap">
+            <canvas id="chart-height"></canvas>
+            <div id="tip-height" class="chart-tooltip"></div>
+          </div>
+          <div class="chart-actions">
+            <span class="fit-badge">So sánh chiều cao h với log₂(n)</span>
+            <button class="btn btn-sm" data-png-target="chart-height">Tải PNG</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Individual Charts with Theoretical Overlay -->
+      <h3 style="margin:6px 0 12px; color:var(--text);">Đồ thị từng giải thuật kèm đường lý thuyết khớp hằng số (c · f(n))</h3>
+      <div class="charts-grid-2" style="margin-bottom:20px;">
+        <div class="chart-card">
+          <div class="chart-wrap">
+            <canvas id="chart-ind-bst"></canvas>
+            <div id="tip-ind-bst" class="chart-tooltip"></div>
+          </div>
+          <div class="chart-actions">
+            <span id="fit-ind-bst" class="fit-badge"></span>
+            <button class="btn btn-sm" data-png-target="chart-ind-bst">Tải PNG</button>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-wrap">
+            <canvas id="chart-ind-avl"></canvas>
+            <div id="tip-ind-avl" class="chart-tooltip"></div>
+          </div>
+          <div class="chart-actions">
+            <span id="fit-ind-avl" class="fit-badge"></span>
+            <button class="btn btn-sm" data-png-target="chart-ind-avl">Tải PNG</button>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-wrap">
+            <canvas id="chart-ind-rb"></canvas>
+            <div id="tip-ind-rb" class="chart-tooltip"></div>
+          </div>
+          <div class="chart-actions">
+            <span id="fit-ind-rb" class="fit-badge"></span>
+            <button class="btn btn-sm" data-png-target="chart-ind-rb">Tải PNG</button>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-wrap">
+            <canvas id="chart-ind-splay"></canvas>
+            <div id="tip-ind-splay" class="chart-tooltip"></div>
+          </div>
+          <div class="chart-actions">
+            <span id="fit-ind-splay" class="fit-badge"></span>
+            <button class="btn btn-sm" data-png-target="chart-ind-splay">Tải PNG</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Bảng tổng hợp số liệu trung bình theo kích thước đầu vào</h3>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>n</th>
+                <th>log₂(n)</th>
+                <th>BST (ms)</th>
+                <th>BST Chiều cao</th>
+                <th>AVL (ms)</th>
+                <th>AVL Chiều cao</th>
+                <th>Đỏ-Đen (ms)</th>
+                <th>Đỏ-Đen Chiều cao</th>
+                <th>Splay (ms)</th>
+                <th>Splay Chiều cao</th>
+              </tr>
+            </thead>
+            <tbody id="bench-summary-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         TAB 4: BÁO CÁO HỌC THUẬT ĐẦY ĐỦ 8 MỤC
+         =================================================================== -->
+    <section id="tab-report" class="tab-panel">
+      <div class="report-layout">
+        <aside class="report-toc no-print">
+          <div class="label-upper">Mục lục Báo cáo</div>
+          <a href="#sec-1">1. Phát biểu bài toán &amp; Ứng dụng</a>
+          <a href="#sec-2">2. Cơ sở lý thuyết thiết kế</a>
+          <a href="#sec-3">3. Thiết kế giải thuật &amp; Chứng minh</a>
+          <a href="#sec-4">4. Phân tích độ phức tạp</a>
+          <a href="#sec-5">5. Hiện thực &amp; Kiểm thử</a>
+          <a href="#sec-6">6. Thực nghiệm &amp; Biện luận</a>
+          <a href="#sec-7">7. Kết luận &amp; Mở rộng</a>
+          <a href="#sec-8">8. Tài liệu &amp; Phân công</a>
+          <hr style="border:none; border-top:1px solid var(--border); margin:12px 0;" />
+          <button id="btn-print-report" class="btn btn-primary" style="width:100%;">In / Xuất PDF Báo cáo</button>
+        </aside>
+
+        <article class="report-body">
+          <h1>BÁO CÁO TIỂU LUẬN: ĐỀ 7 — CÂY NHỊ PHÂN TÌM KIẾM VÀ CÂY CÂN BẰNG</h1>
+          <p class="muted">
+            Môn học: Cấu trúc dữ liệu &amp; Giải thuật / Thiết kế &amp; Phân tích Giải thuật · Sản phẩm web thuần HTML/CSS/JS tích hợp trình mô phỏng, kiểm thử và đo đạc thực nghiệm.
+          </p>
+
+          <!-- MỤC 1 -->
+          <h2 id="sec-1">1. Phát biểu bài toán và Ứng dụng thực tế</h2>
+          <h3>1.1. Phát biểu bài toán</h3>
+          <p>
+            Cho một tập động (dynamic set) <i>S</i> lưu trữ các khóa phân biệt thuộc một miền có thứ tự toàn phần. Bài toán yêu cầu thiết kế cấu trúc dữ liệu dạng cây hỗ trợ hiệu quả các thao tác cốt lõi sau:
+          </p>
+          <ul>
+            <li><b>Tìm kiếm (Search):</b> Cho khóa <code>k</code>, xác định xem <code>k ∈ S</code> hay không và trả về nút tương ứng.</li>
+            <li><b>Chèn (Insert):</b> Thêm khóa <code>k</code> vào <i>S</i> (bỏ qua nếu khóa đã tồn tại) mà vẫn bảo toàn toàn bộ bất biến cấu trúc của cây.</li>
+            <li><b>Xóa (Delete):</b> Loại bỏ khóa <code>k</code> khỏi <i>S</i> nếu tồn tại và khôi phục cấu trúc hợp lệ.</li>
+            <li><b>Duyệt cây (Traversal):</b> Liệt kê toàn bộ phần tử theo 4 thứ tự chuẩn: Tiền tự (Preorder - NLR), Trung tự (Inorder - LNR, tạo ra dãy sắp tăng), Hậu tự (Postorder - LRN) và Theo mức (Level-order - BFS).</li>
+          </ul>
+          <p>
+            Bên cạnh <b>Cây nhị phân tìm kiếm (BST)</b> cơ bản, đề bài yêu cầu hiện thực tối thiểu hai loại cây cân bằng (nhóm hiện thực cả <b>ba loại</b>: <b>Cây AVL</b>, <b>Cây Đỏ-Đen</b> và <b>Cây Splay</b>), phân tích độ phức tạp từng thao tác (bao gồm phân tích khấu hao cho Splay), và tiến hành thực nghiệm chèn <code>n</code> khóa theo thứ tự ngẫu nhiên lẫn đã sắp xếp để đo thời gian, chiều cao cây và đối chiếu với <code>log₂(n)</code>.
+          </p>
+
+          <h3>1.2. Ứng dụng thực tế</h3>
+          <ul>
+            <li><b>Thư viện chuẩn &amp; Hệ điều hành:</b> <code>std::map</code>, <code>std::set</code> trong C++ STL, <code>TreeMap</code> trong Java và bộ lập lịch tiến trình <i>Completely Fair Scheduler (CFS)</i> của nhân Linux sử dụng <b>Cây Đỏ-Đen</b> để cam kết thời gian thao tác <code>O(log n)</code> ổn định trong trường hợp xấu nhất.</li>
+            <li><b>Hệ thống tra cứu đọc nhiều:</b> Các bảng định tuyến, chỉ mục bộ nhớ (in-memory index) ít cập nhật nhưng truy vấn liên tục ưu tiên <b>Cây AVL</b> nhờ chiều cao nhỏ hơn Đỏ-Đen.</li>
+            <li><b>Bộ nhớ đệm &amp; Nén dữ liệu:</b> Các hệ thống có tính cục bộ thời gian (temporal locality — quy luật 80/20) hoặc giải thuật nén động dùng <b>Cây Splay</b> để đưa các khóa hay truy cập lên gần gốc mà không tốn thêm bộ nhớ lưu trường cân bằng.</li>
+          </ul>
+
+          <!-- MỤC 2 -->
+          <h2 id="sec-2">2. Cơ sở lý thuyết của các chiến lược thiết kế được sử dụng</h2>
+          <p>Các cấu trúc cây trong đề bài minh họa ba chiến lược thiết kế thuật toán kinh điển:</p>
+          <ol>
+            <li>
+              <b>Chiến lược Chia để trị theo khóa (Binary Partitioning — BST):</b> Tại mỗi nút có khóa <code>x</code>, mọi khóa ở cây con trái đều nhỏ hơn <code>x</code> và mọi khóa ở cây con phải đều lớn hơn <code>x</code>. Nhờ bất biến thứ tự này, mỗi phép so sánh loại bỏ được một nửa không gian tìm kiếm nếu cây cân đối.
+            </li>
+            <li>
+              <b>Chiến lược Bảo toàn bất biến cục bộ bằng Phép xoay <code>O(1)</code> (AVL &amp; Đỏ-Đen):</b> Phép xoay trái (<i>Left Rotation</i>) và xoay phải (<i>Right Rotation</i>) chỉ thay đổi 3 liên kết con trỏ nhưng vẫn bảo toàn tuyệt đối thứ tự trung tự (Inorder) của BST.
+              <ul>
+                <li><b>AVL (Cân bằng chặt):</b> Duy trì hiệu chiều cao <code>|h(L) - h(R)| ≤ 1</code> tại mọi nút. Theo dãy Fibonacci, cây AVL có chiều cao <code>h</code> chứa ít nhất <code>N(h) = F_{h+3} - 1</code> nút, suy ra biên trên chặt <code>h &lt; 1.44 log₂(n + 2) - 0.328</code>.</li>
+                <li><b>Đỏ-Đen (Cân bằng nới lỏng):</b> Gán 1 bit màu (Đỏ/Đen) cho mỗi nút và đảm bảo đường đi từ mọi nút tới lá <code>NIL</code> đều đi qua đúng <code>bh(x)</code> nút đen. Nhờ tính chất một cây con có chiều cao đen <code>bh</code> chứa tối thiểu <code>2^{bh} - 1</code> nút trong và không có 2 nút đỏ liên tiếp, ta chứng minh được <code>h ≤ 2 log₂(n + 1)</code>.</li>
+              </ul>
+            </li>
+            <li>
+              <b>Chiến lược Tự điều chỉnh &amp; Phân tích khấu hao (Self-Adjusting — Splay Tree):</b> Không duy trì bất biến chiều cao chặt ở mọi thời điểm. Thay vào đó, thao tác <code>Splay(x)</code> dùng các cặp xoay đôi <b>Zig-Zig</b> và <b>Zig-Zag</b> để vừa đưa nút truy cập lên gốc, vừa chia đôi xấp xỉ độ sâu các nút trên đường đi truy cập, đạt chi phí trung bình khấu hao <code>O(log n)</code> trên chuỗi <code>m</code> thao tác bất kỳ.
+            </li>
+          </ol>
+
+          <!-- MỤC 3 -->
+          <h2 id="sec-3">3. Thiết kế giải thuật: Ý tưởng, Mã giả, Ví dụ chạy tay và Chứng minh tính đúng</h2>
+
+          <h3>3.1. Cây nhị phân tìm kiếm (BST)</h3>
+          <p><b>Ý tưởng:</b> Cài đặt theo dạng lặp (iterative) bằng con trỏ <code>curr</code>, <code>parent</code> để tránh tràn ngăn xếp (Stack Overflow) khi thực nghiệm với cây suy biến có chiều cao <code>n - 1 = 19.999</code>.</p>
+<pre>// Tìm kiếm &amp; Chèn lặp trên BST
+Search(root, key):
+  curr = root
+  while curr != NULL:
+    if key == curr.key: return curr
+    curr = (key &lt; curr.key) ? curr.left : curr.right
+  return NULL
+
+Delete(root, key):
+  Tìm nút z có khóa key (nếu NULL → return false)
+  Case 1 &amp; 2 (z có ≤ 1 con): nối con duy nhất (hoặc NULL) của z thay thế z
+  Case 3 (z có 2 con):
+    Tìm nút kế vị s = min(z.right) (nút trái nhất của nhánh phải)
+    z.key = s.key
+    Thay thế s bằng s.right</pre>
+          <div class="callout callout-info">
+            <b>Ví dụ chạy tay BST:</b> Chèn lần lượt <code>[50, 30, 70, 20, 40, 60, 80]</code> tạo cây đầy đủ cao <code>h = 2</code>. Duyệt:
+            Tiền tự <code>[50, 30, 20, 40, 70, 60, 80]</code>; Trung tự <code>[20, 30, 40, 50, 60, 70, 80]</code>; Hậu tự <code>[20, 40, 30, 60, 80, 70, 50]</code>; Theo mức <code>[50, 30, 70, 20, 40, 60, 80]</code>. Khi xóa <code>30</code> (có 2 con), ta tìm kế vị nhỏ nhất nhánh phải là <code>40</code>, chép <code>40</code> lên nút <code>30</code> rồi gỡ lá <code>40</code> cũ.
+          </div>
+          <p><b>Chứng minh tính đúng:</b> Theo quy nạp trên chiều cao, bất biến <code>∀u ∈ T.left: u.key &lt; T.key &lt; ∀v ∈ T.right: v.key</code> luôn được giữ khi chèn vào vị trí lá rỗng. Khi xóa nút có 2 con, phần tử <code>s = min(z.right)</code> thỏa mãn <code>max(z.left) &lt; z.key &lt; s.key &lt; ∀w ∈ z.right \ {s}</code> và <code>s.left = NULL</code>, nên thay <code>z.key ← s.key</code> rồi gỡ <code>s</code> bảo toàn nguyên vẹn bất biến BST.</p>
+
+          <h3>3.2. Cây AVL</h3>
+          <p><b>Ý tưởng:</b> Sau khi chèn hoặc xóa như BST, đi ngược từ nút cha lên gốc (dùng con trỏ <code>parent</code>), cập nhật chiều cao <code>h = 1 + max(h(L), h(R))</code> và tính <code>bf = h(L) - h(R)</code>. Nếu <code>|bf| = 2</code>, phân loại 4 trường hợp:</p>
+          <ul>
+            <li><code>bf &gt; 1</code> và <code>bf(left) ≥ 0</code> (<b>LL</b>): Xoay phải đơn tại nút mất cân bằng.</li>
+            <li><code>bf &gt; 1</code> và <code>bf(left) &lt; 0</code> (<b>LR</b>): Xoay trái tại con trái rồi xoay phải tại gốc cây con.</li>
+            <li><code>bf &lt; -1</code> và <code>bf(right) ≤ 0</code> (<b>RR</b>): Xoay trái đơn.</li>
+            <li><code>bf &lt; -1</code> và <code>bf(right) &gt; 0</code> (<b>RL</b>): Xoay phải tại con phải rồi xoay trái tại gốc cây con.</li>
+          </ul>
+          <div class="callout callout-info">
+            <b>Ví dụ chạy tay xoay kép LR:</b> Chèn <code>30</code> (gốc), chèn <code>10</code> (con trái của 30, <code>bf(30)=+1</code>), chèn <code>20</code> (con phải của 10). Lúc này tại <code>30</code>: <code>bf(30) = +2</code> và <code>bf(10) = -1</code> (trường hợp <b>LR</b>). Bước 1: xoay trái tại <code>10</code> được cây <code>30 ← 20 ← 10</code>. Bước 2: xoay phải tại <code>30</code> thu được gốc mới <code>20</code> với con trái <code>10</code> và con phải <code>30</code> (<code>bf = 0</code> ở mọi nút).
+          </div>
+          <p><b>Chứng minh tính đúng:</b> Với thao tác chèn, trước khi chèn cây hợp lệ nên khi một cây con cao thêm 1 từ <code>k</code> lên <code>k+1</code> gây <code>|bf| = 2</code>, phép xoay đơn hoặc kép đưa chiều cao cây con đó trở về đúng <code>k+1</code> như trước khi chèn. Do đó mọi tổ tiên phía trên không đổi hệ số cân bằng và chỉ cần tối đa 1 lần xoay (đơn hoặc kép). Với thao tác xóa, chiều cao cây con sau xoay có thể giảm đi 1 nên vòng lặp tiếp tục đi lên gốc.</p>
+
+          <h3>3.3. Cây Đỏ-Đen (Red-Black Tree)</h3>
+          <p><b>Ý tưởng:</b> Dùng nút lính canh <code>NIL</code> màu ĐEN thay cho con trỏ rỗng. Nút mới chèn luôn mang màu ĐỎ để không làm thay đổi số nút đen trên các đường đi (bất biến 5), chỉ có thể vi phạm quy tắc 4 (hai nút ĐỎ kề nhau). Vòng lặp <code>Insert-Fixup</code> xử lý 3 trường hợp dựa vào màu của nút chú (<i>uncle</i>):</p>
+<pre>RB-Insert-Fixup(T, z):
+  while z.parent.color == RED:
+    uncle = (z.parent == z.parent.parent.left) ? z.parent.parent.right : z.parent.parent.left
+    if uncle.color == RED:                 // Case 1: Đổi màu, đẩy vấn đề lên ông
+      z.parent.color = BLACK; uncle.color = BLACK; z.parent.parent.color = RED
+      z = z.parent.parent
+    else:
+      if z là con phía trong (tam giác):   // Case 2: Xoay cha đưa về đường thẳng
+        z = z.parent; Rotate-Towards-Outer(z)
+      z.parent.color = BLACK               // Case 3: Đổi màu + xoay ông → kết thúc
+      z.parent.parent.color = RED
+      Rotate-Opposite(z.parent.parent)
+  T.root.color = BLACK</pre>
+          <p>Khi xóa một nút màu ĐEN (<code>Delete-Fixup</code>), nhánh bị khuyết gánh thêm một "màu đen kép" được giải quyết qua 4 trường hợp anh em (<i>sibling</i>) trong tối đa 3 phép xoay.</p>
+
+          <h3>3.4. Cây Splay</h3>
+          <p><b>Ý tưởng:</b> Sau mỗi lần <code>Search(k)</code> (nếu không thấy thì lấy nút truy cập cuối), <code>Insert(k)</code>, hoặc tìm nút kế cận trong <code>Delete(k)</code>, gọi <code>Splay(x)</code> lặp cho đến khi <code>x.parent == NULL</code>:</p>
+          <ul>
+            <li><b>Zig:</b> <code>p</code> là gốc → xoay đơn đưa <code>x</code> lên gốc.</li>
+            <li><b>Zig-Zig:</b> <code>x</code> và <code>p</code> cùng phía trái (hoặc cùng phải) → <b>xoay ông <code>g</code> trước rồi mới xoay cha <code>p</code></b> (điểm cốt lõi giúp phân đôi độ sâu đường đi, khác với hai phép Zig đơn thuần!).</li>
+            <li><b>Zig-Zag:</b> <code>x</code> và <code>p</code> khác phía → xoay cha <code>p</code> rồi xoay ông <code>g</code> (giống xoay kép AVL).</li>
+          </ul>
+
+          <!-- MỤC 4 -->
+          <h2 id="sec-4">4. Phân tích độ phức tạp từng giải thuật &amp; Bảng tổng hợp</h2>
+
+          <h3>4.1. Phân tích cây BST, AVL và Đỏ-Đen</h3>
+          <ul>
+            <li><b>BST thường:</b> Mọi thao tác tìm, chèn, xóa có chi phí tỷ lệ thuận với chiều cao cây <code>O(h)</code>. Trên dãy ngẫu nhiên, kỳ vọng độ sâu trung bình là <code>2 ln n ≈ 1.386 log₂ n</code> và chiều cao kỳ vọng ~<code>4.311 ln n ≈ 2.99 log₂ n</code> (theo Reed, 2003), cho thời gian trung bình <code>O(log n)</code>. Tuy nhiên trên dãy đã sắp xếp, <code>h = n - 1</code> nên một thao tác tốn <code>Θ(n)</code> và dựng cây <code>n</code> phần tử tốn hệ thức tổng <code>∑_{i=0}^{n-1} i = n(n-1)/2 = Θ(n²)</code>.</li>
+            <li><b>Cây AVL:</b> Nhờ <code>h ≤ 1.44 log₂(n + 2)</code>, tìm kiếm tốn <code>O(log n)</code> ngay cả trong trường hợp xấu nhất. Chèn chỉ đi xuống <code>O(log n)</code> và đi lên thực hiện tối đa <b>1</b> phép xoay đơn/kép (<code>O(1)</code>), tổng <code>O(log n)</code>. Xóa tốn <code>O(log n)</code> phép so sánh và tối đa <code>O(log n)</code> phép xoay.</li>
+            <li><b>Cây Đỏ-Đen:</b> Chiều cao bị chặn bởi <code>2 log₂(n + 1)</code> nên tìm kiếm, chèn, xóa đều có cận trên chặt <code>O(log n)</code>. Đặc biệt, số phép xoay tối đa cho mỗi lần chèn là <b>2</b> và mỗi lần xóa là <b>3</b> (phần đổi màu tối đa <code>O(log n)</code> bước).</li>
+          </ul>
+
+          <h3>4.2. Phân tích khấu hao (Amortized Analysis) cho Cây Splay bằng Phương pháp Thế năng</h3>
+          <div class="callout callout-good">
+            <b>Định lý Truy cập (Access Lemma — Sleator &amp; Tarjan, 1985):</b><br />
+            Gọi <code>s(x)</code> là số nút trong cây con gốc <code>x</code> (với <code>1 ≤ s(x) ≤ n</code>) và hạng <code>r(x) = ⌊log₂ s(x)⌋</code> (hoặc <code>log₂ s(x)</code>). Định nghĩa hàm thế năng của cây <i>T</i> là:
+            <div class="math-block">Φ(T) = ∑_{x ∈ T} r(x) &nbsp;&nbsp;(với 0 ≤ Φ(T) ≤ n log₂ n)</div>
+            Xét một bước Splay từ nút <code>x</code> lên gốc <code>t</code>. Chi phí khấu hao của từng bước con là <code>ĉ_i = c_i + Φ(T') - Φ(T)</code>, trong đó <code>c_i</code> là số phép xoay thực tế (1 cho Zig, 2 cho Zig-Zig/Zig-Zag):
+            <ul>
+              <li><b>Bước Zig (1 xoay):</b> Chỉ có <code>x</code> và <code>p</code> đổi hạng, <code>r'(p) ≤ r'(x)</code> và <code>r(p) = r'(x)</code>. Suy ra <code>ĉ_zig ≤ 1 + 3(r'(x) - r(x))</code>.</li>
+              <li><b>Bước Zig-Zig (2 xoay):</b> Đặt <code>r, r'</code> là hạng trước và sau. Vì tổng kích thước hai cây con rời nhau sau xoay <code>s(x) + s'(g) ≤ s'(x)</code> và tính lõm của hàm <code>log₂</code>, ta có <code>r(x) + r'(g) ≤ 2 r'(x) - 2</code>. Suy ra:
+                <code>ĉ_zigzig = 2 + r'(x) + r'(p) + r'(g) - r(x) - r(p) - r(g) ≤ 3(r'(x) - r(x))</code> (hệ số +2 đã bị triệt tiêu hoàn toàn bởi <code>-2</code>!).</li>
+              <li><b>Bước Zig-Zag (2 xoay):</b> Tương tự, <code>r'(p) + r'(g) ≤ 2 r'(x) - 2</code>, nên <code>ĉ_zigzag ≤ 2(r'(x) - r(x)) ≤ 3(r'(x) - r(x))</code>.</li>
+            </ul>
+            Cộng dồn qua chuỗi bước Splay dọc theo đường đi lên gốc (tổng lồng nhau — telescoping sum) và lưu ý bước Zig xảy ra tối đa 1 lần ở cuối:
+            <div class="math-block">Ĉ_splay(x) ≤ 3(r(root) - r(x)) + 1 ≤ 3 log₂(n) + 1 = O(log n)</div>
+            <b>Hệ quả cho chuỗi <code>m</code> thao tác trên <code>n</code> phần tử:</b> Độ chênh lệch thế năng tối đa là <code>n log₂ n</code>, nên tổng chi phí thực tế cho chuỗi <code>m</code> thao tác (Search, Insert, Delete) luôn là <code>O((m + n) log n)</code>, tức chi phí khấu hao mỗi thao tác là <b><code>O(log n)</code></b>!
+          </div>
+
+          <h3>4.3. Bảng tổng hợp so sánh độ phức tạp</h3>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Cấu trúc</th>
+                  <th>Tìm kiếm (TB / Xấu nhất)</th>
+                  <th>Chèn (TB / Xấu nhất)</th>
+                  <th>Xóa (TB / Xấu nhất)</th>
+                  <th>Chiều cao tối đa</th>
+                  <th>Bộ nhớ phụ / nút</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><b>BST thường</b></td>
+                  <td><code>O(log n)</code> / <code>O(n)</code></td>
+                  <td><code>O(log n)</code> / <code>O(n)</code></td>
+                  <td><code>O(log n)</code> / <code>O(n)</code></td>
+                  <td><code>n - 1</code></td>
+                  <td>0 bit</td>
+                </tr>
+                <tr>
+                  <td><b>Cây AVL</b></td>
+                  <td><code>O(log n)</code> / <code>O(log n)</code></td>
+                  <td><code>O(log n)</code> / <code>O(log n)</code> (≤1 xoay)</td>
+                  <td><code>O(log n)</code> / <code>O(log n)</code></td>
+                  <td><code>&lt; 1.44 log₂(n+2)</code></td>
+                  <td>Chiều cao / <code>bf</code> (2 bit)</td>
+                </tr>
+                <tr>
+                  <td><b>Cây Đỏ-Đen</b></td>
+                  <td><code>O(log n)</code> / <code>O(log n)</code></td>
+                  <td><code>O(log n)</code> / <code>O(log n)</code> (≤2 xoay)</td>
+                  <td><code>O(log n)</code> / <code>O(log n)</code> (≤3 xoay)</td>
+                  <td><code>≤ 2 log₂(n+1)</code></td>
+                  <td>1 bit màu (Đỏ/Đen)</td>
+                </tr>
+                <tr>
+                  <td><b>Cây Splay</b></td>
+                  <td><code>O(log n)</code> khấu hao / <code>O(n)</code> đơn lẻ</td>
+                  <td><code>O(log n)</code> khấu hao</td>
+                  <td><code>O(log n)</code> khấu hao</td>
+                  <td><code>n - 1</code> (tạm thời)</td>
+                  <td>0 bit cân bằng</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- MỤC 5 -->
+          <h2 id="sec-5">5. Hiện thực: Môi trường, Cấu trúc mã nguồn và Kiểm thử tính đúng</h2>
+          <ul>
+            <li><b>Môi trường &amp; Công nghệ:</b> 100% Web chuẩn thuần HTML5, CSS3, JavaScript (ES6+), chạy trực tiếp trên trình duyệt (V8 / SpiderMonkey) qua giao thức <code>file://</code> không cần cài đặt máy chủ hay thư viện ngoài.</li>
+            <li><b>Cấu trúc mã nguồn:</b>
+              <ul>
+                <li><code>js/trees/bst.js</code>, <code>avl.js</code>, <code>rbtree.js</code>, <code>splay.js</code>: Hiện thực bằng vòng lặp kết hợp con trỏ <code>parent</code> (tránh tràn stack khi <code>n = 20.000</code> trên cây suy biến) và cơ chế ghi snapshot cho mô phỏng từng bước.</li>
+                <li><code>js/prng.js</code>: Bộ sinh số giả ngẫu nhiên Mulberry32 với seed cố định <code>20260707</code>.</li>
+                <li><code>js/tests.js</code>: Kiểm thử tự động gồm 4 bộ test có đáp án mẫu (duyệt 4 kiểu, 4 phép xoay AVL, 5 bất biến Đỏ-Đen, Splay kéo gốc) và 4 bộ test ngẫu nhiên <b>1.200 thao tác hỗn hợp</b> đối chiếu với tập chuẩn <code>Set</code>.</li>
+                <li><code>js/benchmark.js</code> &amp; <code>js/charts.js</code>: Đo thời gian bằng <code>performance.now()</code> (có bước làm nóng JIT trước khi đo), vẽ đồ thị Canvas và xuất CSV/PNG.</li>
+              </ul>
+            </li>
+          </ul>
+
+          <!-- MỤC 6 -->
+          <h2 id="sec-6">6. Thực nghiệm: Thiết kế bộ test, Đồ thị và Biện luận kết quả</h2>
+          <h3>6.1. Thiết kế bộ test &amp; Môi trường đo</h3>
+          <p>
+            Thử nghiệm được thực hiện qua <b>9 mức kích thước đầu vào</b>: <code>n ∈ {100, 250, 500, 1.000, 2.000, 4.000, 8.000, 12.000, 20.000}</code>. Tại mỗi mức kích thước, chương trình chạy <b>5 bộ dữ liệu độc lập</b> cho hai kịch bản:
+            (1) <b>Thứ tự ngẫu nhiên</b> (xáo trộn Fisher-Yates từ seed cố định) và (2) <b>Thứ tự đã sắp xếp tăng dần</b> <code>1..n</code> (kịch bản xấu nhất cho BST). Đại lượng đo gồm: thời gian chèn toàn bộ <code>n</code> khóa (<code>ms</code>), chiều cao cuối của cây <code>h</code> (đối chiếu với <code>log₂ n</code>), số phép so sánh và số phép xoay.
+          </p>
+
+          <h3>6.2. Bảng số liệu tổng hợp (tự động đồng bộ từ dữ liệu đo)</h3>
+          <div class="table-scroll">
+            <table class="data-table" style="font-size:12px;">
+              <thead>
+                <tr>
+                  <th>n</th>
+                  <th>log₂(n)</th>
+                  <th>BST Ngẫu nhiên</th>
+                  <th>AVL Ngẫu nhiên</th>
+                  <th>RB Ngẫu nhiên</th>
+                  <th>Splay Ngẫu nhiên</th>
+                  <th>BST Sắp xếp</th>
+                  <th>AVL Sắp xếp</th>
+                  <th>RB Sắp xếp</th>
+                  <th>Splay Sắp xếp</th>
+                </tr>
+              </thead>
+              <tbody id="report-exp-tbody"></tbody>
+            </table>
+          </div>
+
+          <h3>6.3. Đồ thị minh họa (tự động vẽ theo số liệu đo)</h3>
+          <div class="charts-grid-2" style="margin:14px 0;">
+            <div class="chart-card">
+              <div class="chart-wrap"><canvas id="report-chart-sorted"></canvas></div>
+            </div>
+            <div class="chart-card">
+              <div class="chart-wrap"><canvas id="report-chart-height"></canvas></div>
+            </div>
+          </div>
+
+          <h3>6.4. Biện luận kết quả thực nghiệm</h3>
+          <ol>
+            <li>
+              <b>Khớp sát lý thuyết ở dữ liệu Ngẫu nhiên:</b> Với dữ liệu ngẫu nhiên, cả 4 cấu trúc đều tăng trưởng theo đường <code>c · n log₂ n</code> (hệ số xác định <code>R² &gt; 0.99</code> ở kích thước lớn). Tại <code>n = 20.000</code> (<code>log₂ n ≈ 14.29</code>), thời gian chèn chỉ khoảng <code>3.7 – 8.4 ms</code>. Cây AVL đạt chiều cao trung bình <code>16.0</code> (<code>1.12 log₂ n</code>), cây Đỏ-Đen đạt <code>16.6</code> (<code>1.16 log₂ n</code>), trong khi BST ngẫu nhiên cao hơn gấp đôi (<code>32.6 ≈ 2.28 log₂ n</code>) do không tự cân bằng.
+            </li>
+            <li>
+              <b>Sự bùng nổ bậc hai của BST trên dữ liệu Đã sắp xếp:</b> Khi chèn <code>1..20.000</code> vào BST thường, chiều cao chạm đúng <code>n - 1 = 19.999</code>, tổng số phép so sánh đạt chính xác <code>n(n-1)/2 = 199.990.000</code>, khiến thời gian tăng vọt lên <b>~2.430 ms</b> (trên 2,4 giây) — chậm hơn hàng trăm lần so với AVL (<code>~6.5 ms</code>) và Đỏ-Đen (<code>~10.0 ms</code>). Trên đồ thị thang tuyến tính, đường <code>O(n log n)</code> bị ép sát trục hoành, bắt buộc phải dùng <b>thang Logarit (log₁₀)</b> để quan sát đồng thời cả 4 đường.
+            </li>
+            <li>
+              <b>So sánh chiều cao AVL vs Đỏ-Đen trên dãy Đã sắp xếp:</b> Cây AVL giữ chiều cao tuyệt đẹp <code>h = 14</code> tại <code>n = 20.000</code> (tức <code>0.98 log₂ n</code>, gần bằng cây nhị phân hoàn hảo <code>⌊log₂ 20000⌋ = 14</code>!). Trong khi đó, cây Đỏ-Đen lệch dần về nhánh phải với các nút đỏ xen kẽ, đạt chiều cao <code>h = 25</code> (<code>1.75 log₂ n</code>) — phù hợp hoàn toàn với biên lý thuyết <code>2 log₂(n+1) ≈ 28.58</code>.
+            </li>
+            <li>
+              <b>Hiện tượng đặc biệt của Cây Splay khi chèn tăng dần:</b> Trên dãy <code>1..20.000</code>, thời gian chèn của Splay chỉ mất <b>~1.7 ms</b> (nhanh nhất trong 4 cây!), vì mỗi phần tử mới là khóa lớn nhất chỉ tốn đúng <b>1 phép so sánh và 1 phép xoay Zig</b> tại gốc, tổng chi phí đúng <code>O(n)</code>. Tuy nhiên, cấu trúc tạm thời lúc này là một chuỗi lệch trái có chiều cao <code>19.999</code>; ngay khi có một truy vấn tìm khóa nhỏ ở đáy (như minh họa ở nút preset trong tab Trực quan hóa), chuỗi xoay <b>Zig-Zig</b> lập tức nén chiều cao xuống gần một nửa và khôi phục cân bằng khấu hao.
+            </li>
+          </ol>
+
+          <!-- MỤC 7 -->
+          <h2 id="sec-7">7. Kết luận: Khi nào BST thường là đủ và khi nào cần Cây cân bằng?</h2>
+          <div class="callout callout-good">
+            <b>1. Khi nào BST thường là ĐỦ?</b>
+            <ul>
+              <li>Dữ liệu đầu vào đảm bảo có phân phối <b>ngẫu nhiên độc lập</b>, hoặc toàn bộ tập khóa đã có sẵn và có thể <b>xáo trộn ngẫu nhiên (Fisher-Yates)</b> trước khi dựng cây tĩnh.</li>
+              <li>Kích thước dữ liệu vừa phải, bài toán ưu tiên <b>mã nguồn tối giản</b>, không muốn cấp phát thêm bộ nhớ cho trường <code>height</code> hay <code>color</code>.</li>
+            </ul>
+          </div>
+          <div class="callout callout-warn">
+            <b>2. Khi nào BẮT BUỘC phải dùng Cây cân bằng?</b>
+            <ul>
+              <li>Dữ liệu đi vào theo <b>luồng trực tuyến (streaming) có thứ tự</b> hoặc gần như đã sắp xếp (ví dụ: dấu thời gian <i>timestamp</i>, mã hóa đơn tăng dần, nhật ký log).</li>
+              <li>Hệ thống đòi hỏi <b>cam kết hiệu năng trường hợp xấu nhất (worst-case SLA)</b> theo thời gian thực hoặc cần chống tấn công từ chối dịch vụ dạng thuật toán (algorithmic complexity attack).</li>
+              <li><b>Gợi ý lựa chọn giữa 3 cây cân bằng:</b>
+                <ul>
+                  <li><b>AVL:</b> Tốt nhất khi tỷ lệ <i>Tìm kiếm &gt;&gt; Chèn/Xóa</i> (nhờ chiều cao sát <code>log₂ n</code> nhất).</li>
+                  <li><b>Đỏ-Đen:</b> Cân bằng toàn diện cho thư viện đa dụng khi <i>Chèn/Xóa thường xuyên</i> (giới hạn số phép xoay <code>O(1)</code>).</li>
+                  <li><b>Splay:</b> Lý tưởng khi tập truy vấn có <b>tính cục bộ cao</b> (một nhóm nhỏ khóa được hỏi lặp đi lặp lại).</li>
+                </ul>
+              </li>
+            </ul>
+          </div>
+          <p><b>Hạn chế &amp; Hướng mở rộng:</b> Nghiên cứu hiện tại thực nghiệm trong bộ nhớ RAM (in-memory) trên khóa số nguyên duy nhất. Hướng mở rộng tiếp theo là hỗ trợ khóa trùng (multiset / bộ đếm tần suất), truy vấn theo khoảng (<code>Range Query</code>) kết hợp thống kê thứ tự (Order-Statistic Tree), và mở rộng sang <b>Cây B / B+</b> cho lưu trữ trên đĩa (SSD/HDD).</p>
+
+          <!-- MỤC 8 -->
+          <h2 id="sec-8">8. Tài liệu tham khảo &amp; Bảng phân công công việc</h2>
+          <h3>8.1. Tài liệu tham khảo</h3>
+          <ol>
+            <li>T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, <i>Introduction to Algorithms</i> (4th ed.), MIT Press, 2022 — Chapters 12 (BST), 13 (Red-Black Trees), 16 (Amortized Analysis).</li>
+            <li>D. D. Sleator, R. E. Tarjan, <i>Self-Adjusting Binary Search Trees</i>, Journal of the ACM (JACM), Vol. 32, No. 3, pp. 652–686, 1985.</li>
+            <li>G. M. Adelson-Velsky, E. M. Landis, <i>An algorithm for the organization of information</i>, Soviet Mathematics Doklady, 3:1259–1263, 1962.</li>
+            <li>B. Reed, <i>The height of a random binary search tree</i>, Journal of the ACM, Vol. 50, No. 3, pp. 306–332, 2003.</li>
+          </ol>
+
+          <h3>8.2. Bảng phân công công việc (Mẫu nhóm)</h3>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Thành viên</th>
+                  <th>Vai trò &amp; Nhiệm vụ chính</th>
+                  <th>Sản phẩm bàn giao</th>
+                  <th>Mức hoàn thành</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Thành viên 1</td>
+                  <td>Thiết kế &amp; hiện thực BST, AVL; viết bộ kiểm thử tính đúng và chứng minh bất biến</td>
+                  <td><code>bst.js</code>, <code>avl.js</code>, <code>tests.js</code></td>
+                  <td>100%</td>
+                </tr>
+                <tr>
+                  <td>Thành viên 2</td>
+                  <td>Hiện thực Cây Đỏ-Đen, Cây Splay; phân tích khấu hao &amp; trình mô phỏng SVG</td>
+                  <td><code>rbtree.js</code>, <code>splay.js</code>, <code>visualizer.js</code></td>
+                  <td>100%</td>
+                </tr>
+                <tr>
+                  <td>Thành viên 3</td>
+                  <td>Sinh bộ test tất định, đo đạc thực nghiệm, vẽ đồ thị Canvas, biên tập báo cáo &amp; slide</td>
+                  <td><code>prng.js</code>, <code>benchmark.js</code>, <code>charts.js</code>, Báo cáo &amp; Slide</td>
+                  <td>100%</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         TAB 5: SLIDE TRÌNH BÀY (10-15 PHÚT)
+         =================================================================== -->
+    <section id="tab-slides" class="tab-panel">
+      <div class="slide-stage">
+        <div>
+          <div class="slide-header">
+            <div>
+              <h2 id="slide-title" class="slide-title"></h2>
+              <div id="slide-subtitle" class="muted" style="font-size:14px; margin-top:4px;"></div>
+            </div>
+            <span class="brand-badge">ĐỀ 7</span>
+          </div>
+          <div id="slide-body" class="slide-content"></div>
+        </div>
+
+        <div class="slide-footer">
+          <span id="slide-counter" style="font-weight:700;">Slide 1 / 11</span>
+          <div style="display:flex; gap:8px;">
+            <button id="slide-prev" class="btn">← Slide trước</button>
+            <button id="slide-next" class="btn btn-primary">Slide tiếp theo →</button>
+          </div>
+        </div>
+      </div>
+      <p class="muted" style="text-align:center; margin-top:10px;">
+        Mẹo thuyết trình: Dùng phím mũi tên <b>←</b> / <b>→</b> trên bàn phím để chuyển nhanh giữa các slide (thời lượng 10–15 phút).
+      </p>
+    </section>
+  </main>
+</body>
+</html>
