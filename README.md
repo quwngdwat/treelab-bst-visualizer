@@ -1,4 +1,8 @@
-# Đề 7: Cây nhị phân tìm kiếm và Cây cân bằng (★★)
+# TreeLab — BST, AVL, Red-Black & Splay Tree Visualizer
+
+> Interactive binary search tree visualizer and benchmark in pure HTML, CSS and JavaScript (Vietnamese UI).
+
+**Tác giả:** Quang Đạt,Minh Đạt,Minh Hiếu
 
 Ứng dụng web tương tác thuần **HTML + CSS + JavaScript** phục vụ trình bày, trực quan hóa, kiểm thử tính đúng, đo đạc thực nghiệm và báo cáo học thuật cho **Đề 7: Cây nhị phân tìm kiếm và cây cân bằng**.
 
