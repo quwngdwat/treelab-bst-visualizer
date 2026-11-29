@@ -3,7 +3,7 @@
 > Interactive binary search tree visualizer and benchmark in pure HTML, CSS and JavaScript (Vietnamese UI).
 
 
-Ứng dụng web tương tác thuần **HTML + CSS + JavaScript** phục vụ trình bày, trực quan hóa, kiểm thử tính đúng, đo đạc thực nghiệm và báo cáo học thuật cho **Đề 7: Cây nhị phân tìm kiếm và cây cân bằng**.
+Ứng dụng web tương tác thuần **HTML + CSS + JavaScript** phục vụ trình bày, trực quan hóa, kiểm thử tính đúng, đo đạc thực nghiệm 
 
 ## 1. Cách chạy (Không cần cài đặt hay máy chủ)
 1. Mở trực tiếp tệp `index.html` bằng trình duyệt bất kỳ (Chrome, Edge, Firefox, Safari) qua giao thức `file://` hoặc Live Server.
