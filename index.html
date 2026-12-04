@@ -36,9 +36,24 @@
 
   <!-- MAIN CANVAS AREA -->
   <main id="viz-container">
+    <!-- LARGE DATASET / BENCHMARK BANNER -->
+    <div id="stats-banner" class="hidden">
+      <span class="stats-badge" data-i18n="largeModeBadge">CHẾ ĐỘ DỮ LIỆU LỚN</span>
+      <span id="stats-text"></span>
+    </div>
+
+    <!-- TRAVERSAL OUTPUT BANNER -->
     <div id="traversal-bar" class="hidden">
       <span id="traversal-label"></span>
       <div id="traversal-values"></div>
+    </div>
+
+    <!-- LOADING OVERLAY FOR LARGE FILES -->
+    <div id="loading-overlay" class="hidden">
+      <div class="loading-box">
+        <div class="spinner"></div>
+        <div id="loading-text">Đang đọc và nạp dữ liệu...</div>
+      </div>
     </div>
 
     <svg id="viz-svg" xmlns="http://www.w3.org/2000/svg">
@@ -53,6 +68,9 @@
     </div>
 
     <div id="zoom-indicator">100%</div>
+
+    <!-- HIDDEN FILE INPUT FOR RAW DATA -->
+    <input type="file" id="raw-file-input" accept=".txt,.csv,.dat" class="hidden" />
 
     <!-- BOTTOM-LEFT ACTION DRAWER -->
     <aside id="actions-drawer" class="open">
@@ -69,8 +87,11 @@
             <button class="sub-btn" id="btn-create-random" data-i18n="subRandom">Ngẫu nhiên</button>
             <button class="sub-btn" id="btn-create-balanced" data-i18n="subBalanced">Cân bằng</button>
             <button class="sub-btn" id="btn-create-skewed" data-i18n="subSkewed">Lệch</button>
+            <span class="sub-divider"></span>
             <input type="text" id="input-create-custom" class="sub-input wide" placeholder="15, 6, 23, 4, 7, 71" />
             <button class="sub-btn go-btn" id="btn-create-custom" data-i18n="go">Chạy</button>
+            <span class="sub-divider"></span>
+            <button class="sub-btn file-btn" id="btn-import-file" data-i18n="subImportFile">Nạp file .txt</button>
           </div>
         </div>
 

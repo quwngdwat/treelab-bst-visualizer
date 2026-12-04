@@ -1,10 +1,15 @@
 /* =========================================================
    TreeLab — VisuAlgo Style BST & AVL Visualizer
+   Supports Raw File Import (.txt / .csv) up to 1,000,000+ nodes
    Pure Vanilla JS (No external dependencies)
    ========================================================= */
 
 (() => {
   'use strict';
+
+  const LARGE_THRESHOLD = 150;
+  const PREVIEW_MAX_DEPTH = 5;
+  const TRAVERSAL_PREVIEW_LIMIT = 40;
 
   // -------------------- I18N DICTIONARY --------------------
   const I18N = {
@@ -21,15 +26,20 @@
       subRandom: 'Ngẫu nhiên',
       subBalanced: 'Cân bằng',
       subSkewed: 'Lệch',
+      subImportFile: 'Nạp file .txt',
       subMin: 'Tìm Min',
       subMax: 'Tìm Max',
       subPred: 'Tiền nhiệm',
       subSucc: 'Hậu nhiệm',
       go: 'Chạy',
       speed: 'Tốc độ',
-      readyStatus: 'Sẵn sàng. Chọn một thao tác ở menu bên trái hoặc click vào nút trên cây.',
+      largeModeBadge: 'CHẾ ĐỘ DỮ LIỆU LỚN',
+      loadingFile: 'Đang đọc file và dựng cây...',
+      loadingRebuild: 'Đang dựng lại cây...',
+      readyStatus: 'Sẵn sàng. Chọn một thao tác ở menu bên trái hoặc nạp file .txt.',
       modeSwitched: (m) => `Đã chuyển sang chế độ ${m.toUpperCase()} và dựng lại cây hiện tại.`,
-      invalidInput: 'Vui lòng nhập số nguyên hợp lệ.'
+      invalidInput: 'Vui lòng nhập số nguyên hợp lệ.',
+      emptyFileErr: 'File không chứa số nguyên hợp lệ nào!'
     },
     en: {
       resetView: 'Reset View',
@@ -44,15 +54,20 @@
       subRandom: 'Random',
       subBalanced: 'Balanced',
       subSkewed: 'Skewed',
+      subImportFile: 'Import .txt',
       subMin: 'Find Min',
       subMax: 'Find Max',
       subPred: 'Predecessor',
       subSucc: 'Successor',
       go: 'Go',
       speed: 'Speed',
-      readyStatus: 'Ready. Pick an operation from the left menu or click any node.',
+      largeModeBadge: 'LARGE DATA MODE',
+      loadingFile: 'Reading file & building tree...',
+      loadingRebuild: 'Rebuilding tree...',
+      readyStatus: 'Ready. Pick an operation from the left menu or import a .txt file.',
       modeSwitched: (m) => `Switched to ${m.toUpperCase()} mode and rebuilt the current tree.`,
-      invalidInput: 'Please enter a valid integer.'
+      invalidInput: 'Please enter a valid integer.',
+      emptyFileErr: 'No valid integers found in this file!'
     }
   };
 
@@ -134,7 +149,9 @@
   let mode = 'bst'; // 'bst' | 'avl'
   let nextNodeId = 1;
   let root = null;
+  let totalNodes = 0;
 
+  let lastImportMeta = null; // { name, rawCount, uniqueCount, elapsedMs }
   let snapshots = [];
   let currentStep = 0;
   let isPlaying = false;
@@ -164,6 +181,11 @@
     nodesLayer: $('#nodes-layer'),
     emptyHint: $('#empty-hint'),
     zoomIndicator: $('#zoom-indicator'),
+    statsBanner: $('#stats-banner'),
+    statsText: $('#stats-text'),
+    loadingOverlay: $('#loading-overlay'),
+    loadingText: $('#loading-text'),
+    rawFileInput: $('#raw-file-input'),
     traversalBar: $('#traversal-bar'),
     traversalLabel: $('#traversal-label'),
     traversalValues: $('#traversal-values'),
@@ -177,7 +199,38 @@
     btnLang: $('#btn-lang')
   };
 
-  // -------------------- TREE HELPERS --------------------
+  // -------------------- FAST RAW TEXT PARSER --------------------
+  function parseRawNumbers(text) {
+    const result = [];
+    let num = 0;
+    let hasNum = false;
+    let isNegative = false;
+
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code >= 48 && code <= 57) {
+        num = num * 10 + (code - 48);
+        hasNum = true;
+      } else if (code === 45 && !hasNum) {
+        isNegative = true;
+      } else {
+        if (hasNum) {
+          result.push(isNegative ? -num : num);
+          num = 0;
+          hasNum = false;
+          isNegative = false;
+        } else {
+          isNegative = false;
+        }
+      }
+    }
+    if (hasNum) {
+      result.push(isNegative ? -num : num);
+    }
+    return result;
+  }
+
+  // -------------------- TREE HELPERS (ITERATIVE SAFE) --------------------
   function createNode(val) {
     return {
       id: nextNodeId++,
@@ -194,32 +247,15 @@
 
   function updateHeight(n) {
     if (!n) return 0;
-    n.height = 1 + Math.max(getHeight(n.left), getHeight(n.right));
+    const lh = n.left ? n.left.height : 0;
+    const rh = n.right ? n.right.height : 0;
+    n.height = 1 + (lh > rh ? lh : rh);
     return n.height;
   }
 
   function getBF(n) {
-    return n ? getHeight(n.left) - getHeight(n.right) : 0;
-  }
-
-  function cloneTree(n) {
-    if (!n) return null;
-    return {
-      id: n.id,
-      val: n.val,
-      height: n.height,
-      bf: getBF(n),
-      left: cloneTree(n.left),
-      right: cloneTree(n.right)
-    };
-  }
-
-  function collectKeysPreorder(n, out = []) {
-    if (!n) return out;
-    out.push(n.val);
-    collectKeysPreorder(n.left, out);
-    collectKeysPreorder(n.right, out);
-    return out;
+    if (!n) return 0;
+    return (n.left ? n.left.height : 0) - (n.right ? n.right.height : 0);
   }
 
   function rotateRight(y) {
@@ -242,27 +278,139 @@
     return y;
   }
 
-  function silentInsert(node, val) {
-    if (!node) return createNode(val);
-    if (val < node.val) node.left = silentInsert(node.left, val);
-    else if (val > node.val) node.right = silentInsert(node.right, val);
-    else return node;
+  function attachSubtree(parent, isLeftChild, newSub) {
+    if (!parent) {
+      root = newSub;
+    } else if (isLeftChild) {
+      parent.left = newSub;
+    } else {
+      parent.right = newSub;
+    }
+  }
 
-    updateHeight(node);
-    if (mode === 'avl') {
-      const bf = getBF(node);
-      if (bf > 1 && val < node.left.val) return rotateRight(node);
-      if (bf < -1 && val > node.right.val) return rotateLeft(node);
-      if (bf > 1 && val > node.left.val) {
-        node.left = rotateLeft(node.left);
-        return rotateRight(node);
-      }
-      if (bf < -1 && val < node.right.val) {
-        node.right = rotateRight(node.right);
-        return rotateLeft(node);
+  // Iterative insert for both BST & AVL — safe for 1,000,000+ nodes!
+  function silentInsertIterative(val) {
+    if (!root) {
+      root = createNode(val);
+      totalNodes = 1;
+      return true;
+    }
+
+    const path = [];
+    let curr = root;
+    while (curr) {
+      if (val === curr.val) return false; // duplicate
+      path.push(curr);
+      if (val < curr.val) {
+        if (!curr.left) {
+          curr.left = createNode(val);
+          totalNodes++;
+          break;
+        }
+        curr = curr.left;
+      } else {
+        if (!curr.right) {
+          curr.right = createNode(val);
+          totalNodes++;
+          break;
+        }
+        curr = curr.right;
       }
     }
-    return node;
+
+    // Backtrack heights & rebalance if AVL
+    for (let i = path.length - 1; i >= 0; i--) {
+      const node = path[i];
+      const oldH = node.height;
+      updateHeight(node);
+
+      if (mode === 'avl') {
+        const bf = getBF(node);
+        if (bf > 1 || bf < -1) {
+          const parent = i > 0 ? path[i - 1] : null;
+          const isLeft = parent ? parent.left === node : false;
+          let newSub;
+          if (bf > 1) {
+            if (getBF(node.left) < 0) node.left = rotateLeft(node.left);
+            newSub = rotateRight(node);
+          } else {
+            if (getBF(node.right) > 0) node.right = rotateRight(node.right);
+            newSub = rotateLeft(node);
+          }
+          attachSubtree(parent, isLeft, newSub);
+          // After a single AVL insert rotation, subtree height is restored
+          break;
+        }
+      }
+      if (node.height === oldH) break;
+    }
+    return true;
+  }
+
+  // Iterative preorder key collection (no stack overflow on 1M nodes)
+  function collectKeysPreorderIterative(startNode) {
+    const out = [];
+    if (!startNode) return out;
+    const stack = [startNode];
+    while (stack.length) {
+      const n = stack.pop();
+      out.push(n.val);
+      if (n.right) stack.push(n.right);
+      if (n.left) stack.push(n.left);
+    }
+    return out;
+  }
+
+  // Clone tree for snapshot — automatically capped at PREVIEW_MAX_DEPTH in Large Mode
+  function cloneTreeForSnapshot(startNode, maxDepth) {
+    if (!startNode) return null;
+    function cloneRec(n, depth) {
+      if (!n) return null;
+      const copy = {
+        id: n.id,
+        val: n.val,
+        height: n.height,
+        bf: getBF(n),
+        left: null,
+        right: null
+      };
+      if (depth < maxDepth) {
+        copy.left = cloneRec(n.left, depth + 1);
+        copy.right = cloneRec(n.right, depth + 1);
+      }
+      return copy;
+    }
+    return cloneRec(startNode, 1);
+  }
+
+  function isLargeTree() {
+    return totalNodes > LARGE_THRESHOLD;
+  }
+
+  function updateStatsBanner() {
+    if (!isLargeTree()) {
+      dom.statsBanner.classList.add('hidden');
+      return;
+    }
+    dom.statsBanner.classList.remove('hidden');
+    const h = getHeight(root);
+    const meta = lastImportMeta;
+    const srcPart = meta && meta.name ? `${meta.name} | ` : '';
+    const timePart = meta && meta.elapsedMs != null ? ` | ${meta.elapsedMs} ms` : '';
+    if (lang === 'vi') {
+      dom.statsText.textContent = `${srcPart}${totalNodes.toLocaleString('vi-VN')} nút | Chiều cao: ${h}${timePart} | Đang xem trước ${PREVIEW_MAX_DEPTH} tầng đầu`;
+    } else {
+      dom.statsText.textContent = `${srcPart}${totalNodes.toLocaleString('en-US')} nodes | Height: ${h}${timePart} | Previewing top ${PREVIEW_MAX_DEPTH} levels`;
+    }
+  }
+
+  function setLoading(show, msg) {
+    if (show) {
+      dom.loadingText.textContent = msg || I18N[lang].loadingFile;
+      dom.loadingOverlay.classList.remove('hidden');
+    } else {
+      dom.loadingOverlay.classList.add('hidden');
+    }
   }
 
   // -------------------- SNAPSHOT RECORDING --------------------
@@ -274,8 +422,9 @@
     activeLine = -1,
     traversal = null
   } = {}) {
+    const depthLimit = isLargeTree() ? PREVIEW_MAX_DEPTH : Infinity;
     return {
-      tree: cloneTree(root),
+      tree: cloneTreeForSnapshot(root, depthLimit),
       nodeStates: { ...nodeStates },
       edgeStates: { ...edgeStates },
       status,
@@ -289,17 +438,60 @@
 
   function loadSnapshots(list, autoPlay = true) {
     stopPlayback();
-    snapshots = list.length ? list : [makeSnap({ status: { vi: I18N.vi.readyStatus, en: I18N.en.readyStatus } })];
+    snapshots = list.length
+      ? list
+      : [makeSnap({ status: { vi: I18N.vi.readyStatus, en: I18N.en.readyStatus } })];
     currentStep = 0;
     dom.timelineSlider.max = Math.max(0, snapshots.length - 1);
+    updateStatsBanner();
     renderSnapshot(0);
     if (autoPlay && snapshots.length > 1) {
       startPlayback();
     }
   }
 
-  // -------------------- ALGORITHMS (WITH STEP RECORDING) --------------------
+  // -------------------- ALGORITHMS (FULL & LARGE-DATA SAFE) --------------------
   function runSearch(val) {
+    const t0 = performance.now();
+    if (isLargeTree()) {
+      const nodeStates = {};
+      const edgeStates = {};
+      let curr = root;
+      let stepsCount = 0;
+      let foundNode = null;
+      while (curr) {
+        stepsCount++;
+        if (val === curr.val) {
+          foundNode = curr;
+          nodeStates[curr.id] = 'found';
+          break;
+        }
+        nodeStates[curr.id] = 'visited';
+        const next = val < curr.val ? curr.left : curr.right;
+        if (next) edgeStates[`${curr.id}-${next.id}`] = 'edge-active';
+        curr = next;
+      }
+      const ms = (performance.now() - t0).toFixed(3);
+      loadSnapshots([
+        makeSnap({
+          nodeStates,
+          edgeStates,
+          code: CODE.search,
+          activeLine: foundNode ? 1 : 0,
+          status: foundNode
+            ? {
+                vi: `Tìm thấy ${val} sau ${stepsCount} bước so sánh (${ms} ms) trên cây ${totalNodes.toLocaleString('vi-VN')} nút!`,
+                en: `Found ${val} in ${stepsCount} comparisons (${ms} ms) across ${totalNodes.toLocaleString('en-US')} nodes!`
+              }
+            : {
+                vi: `Không tìm thấy ${val} sau ${stepsCount} bước so sánh (${ms} ms) trên cây ${totalNodes.toLocaleString('vi-VN')} nút.`,
+                en: `${val} not found after ${stepsCount} comparisons (${ms} ms) across ${totalNodes.toLocaleString('en-US')} nodes.`
+              }
+        })
+      ], false);
+      return;
+    }
+
     const steps = [];
     const nodeStates = {};
     const edgeStates = {};
@@ -388,19 +580,46 @@
   }
 
   function runMinMax(isMin) {
-    const steps = [];
-    const nodeStates = {};
-    const edgeStates = {};
-
     if (!root) {
-      steps.push(makeSnap({
+      loadSnapshots([makeSnap({
         code: CODE.minmax,
         activeLine: 0,
         status: { vi: 'Cây đang rỗng.', en: 'Tree is empty.' }
-      }));
-      loadSnapshots(steps);
+      })], false);
       return;
     }
+
+    if (isLargeTree()) {
+      const t0 = performance.now();
+      const nodeStates = {};
+      const edgeStates = {};
+      let curr = root;
+      let hops = 1;
+      while (isMin ? curr.left : curr.right) {
+        const next = isMin ? curr.left : curr.right;
+        nodeStates[curr.id] = 'visited';
+        edgeStates[`${curr.id}-${next.id}`] = 'edge-active';
+        curr = next;
+        hops++;
+      }
+      nodeStates[curr.id] = 'found';
+      const ms = (performance.now() - t0).toFixed(3);
+      loadSnapshots([makeSnap({
+        nodeStates,
+        edgeStates,
+        code: CODE.minmax,
+        activeLine: 3,
+        status: {
+          vi: `${isMin ? 'Min' : 'Max'} = ${curr.val} (đi qua ${hops} nút, mất ${ms} ms).`,
+          en: `${isMin ? 'Min' : 'Max'} = ${curr.val} (${hops} hops, ${ms} ms).`
+        }
+      })], false);
+      return;
+    }
+
+    const steps = [];
+    const nodeStates = {};
+    const edgeStates = {};
 
     let curr = root;
     nodeStates[curr.id] = 'active';
@@ -448,6 +667,24 @@
   }
 
   function runInsertValues(values) {
+    if (isLargeTree() || values.length > 20) {
+      const t0 = performance.now();
+      let inserted = 0;
+      for (let i = 0; i < values.length; i++) {
+        if (silentInsertIterative(values[i])) inserted++;
+      }
+      const ms = (performance.now() - t0).toFixed(2);
+      loadSnapshots([makeSnap({
+        code: CODE.insert,
+        activeLine: 0,
+        status: {
+          vi: `Đã chèn nhanh ${inserted.toLocaleString('vi-VN')} nút mới (tổng ${totalNodes.toLocaleString('vi-VN')} nút, ${ms} ms).`,
+          en: `Fast-inserted ${inserted.toLocaleString('en-US')} new nodes (total ${totalNodes.toLocaleString('en-US')}, ${ms} ms).`
+        }
+      })], false);
+      return;
+    }
+
     const steps = [];
     for (const val of values) {
       recordSingleInsert(val, steps);
@@ -461,6 +698,7 @@
 
     if (!root) {
       root = createNode(val);
+      totalNodes = 1;
       nodeStates[root.id] = 'found';
       steps.push(makeSnap({
         nodeStates,
@@ -474,7 +712,6 @@
       return;
     }
 
-    // Track path of nodes & directions for AVL backtracking
     const path = [];
     let curr = root;
     while (curr) {
@@ -511,6 +748,7 @@
         if (!curr.left) {
           const added = createNode(val);
           curr.left = added;
+          totalNodes++;
           edgeStates[`${curr.id}-${added.id}`] = 'edge-found';
           nodeStates[added.id] = 'found';
           path.push(added);
@@ -522,6 +760,7 @@
         if (!curr.right) {
           const added = createNode(val);
           curr.right = added;
+          totalNodes++;
           edgeStates[`${curr.id}-${added.id}`] = 'edge-found';
           nodeStates[added.id] = 'found';
           path.push(added);
@@ -532,7 +771,6 @@
       }
     }
 
-    // Update heights along path
     for (let i = path.length - 1; i >= 0; i--) {
       updateHeight(path[i]);
     }
@@ -569,85 +807,99 @@
         else if (bf < -1 && getBF(node.right) <= 0) rotType = 'RR';
         else rotType = 'RL';
 
-        steps.push(makeSnap({
-          nodeStates: { [node.id]: 'danger' },
-          code: codeArr,
-          activeLine: checkLine,
-          status: {
-            vi: `Nút ${node.val} mất cân bằng (bf = ${bf > 0 ? '+' + bf : bf}). Cần xoay ${rotType}!`,
-            en: `Node ${node.val} is imbalanced (bf = ${bf > 0 ? '+' + bf : bf}). Needs ${rotType} rotation!`
-          }
-        }));
+        if (steps) {
+          steps.push(makeSnap({
+            nodeStates: { [node.id]: 'danger' },
+            code: codeArr,
+            activeLine: checkLine,
+            status: {
+              vi: `Nút ${node.val} mất cân bằng (bf = ${bf > 0 ? '+' + bf : bf}). Cần xoay ${rotType}!`,
+              en: `Node ${node.val} is imbalanced (bf = ${bf > 0 ? '+' + bf : bf}). Needs ${rotType} rotation!`
+            }
+          }));
+        }
 
         let newSub;
         if (rotType === 'LL') {
           newSub = rotateRight(node);
           attachSubtree(parent, isLeftChild, newSub);
-          steps.push(makeSnap({
-            nodeStates: { [newSub.id]: 'found' },
-            code: codeArr,
-            activeLine: rotLine,
-            status: {
-              vi: `Hoàn tất xoay phải (LL) tại nút ${node.val}. Gốc nhánh mới là ${newSub.val}.`,
-              en: `Completed Right Rotation (LL) at ${node.val}. New subtree root is ${newSub.val}.`
-            }
-          }));
+          if (steps) {
+            steps.push(makeSnap({
+              nodeStates: { [newSub.id]: 'found' },
+              code: codeArr,
+              activeLine: rotLine,
+              status: {
+                vi: `Hoàn tất xoay phải (LL) tại nút ${node.val}. Gốc nhánh mới là ${newSub.val}.`,
+                en: `Completed Right Rotation (LL) at ${node.val}. New subtree root is ${newSub.val}.`
+              }
+            }));
+          }
         } else if (rotType === 'RR') {
           newSub = rotateLeft(node);
           attachSubtree(parent, isLeftChild, newSub);
-          steps.push(makeSnap({
-            nodeStates: { [newSub.id]: 'found' },
-            code: codeArr,
-            activeLine: rotLine,
-            status: {
-              vi: `Hoàn tất xoay trái (RR) tại nút ${node.val}. Gốc nhánh mới là ${newSub.val}.`,
-              en: `Completed Left Rotation (RR) at ${node.val}. New subtree root is ${newSub.val}.`
-            }
-          }));
+          if (steps) {
+            steps.push(makeSnap({
+              nodeStates: { [newSub.id]: 'found' },
+              code: codeArr,
+              activeLine: rotLine,
+              status: {
+                vi: `Hoàn tất xoay trái (RR) tại nút ${node.val}. Gốc nhánh mới là ${newSub.val}.`,
+                en: `Completed Left Rotation (RR) at ${node.val}. New subtree root is ${newSub.val}.`
+              }
+            }));
+          }
         } else if (rotType === 'LR') {
           node.left = rotateLeft(node.left);
-          steps.push(makeSnap({
-            nodeStates: { [node.id]: 'danger', [node.left.id]: 'active' },
-            code: codeArr,
-            activeLine: rotLine,
-            status: {
-              vi: `Xoay kép LR (Bước 1/2): Xoay trái con trái của ${node.val}.`,
-              en: `Double LR Rotation (Step 1/2): Left-rotate left child of ${node.val}.`
-            }
-          }));
+          if (steps) {
+            steps.push(makeSnap({
+              nodeStates: { [node.id]: 'danger', [node.left.id]: 'active' },
+              code: codeArr,
+              activeLine: rotLine,
+              status: {
+                vi: `Xoay kép LR (Bước 1/2): Xoay trái con trái của ${node.val}.`,
+                en: `Double LR Rotation (Step 1/2): Left-rotate left child of ${node.val}.`
+              }
+            }));
+          }
           newSub = rotateRight(node);
           attachSubtree(parent, isLeftChild, newSub);
-          steps.push(makeSnap({
-            nodeStates: { [newSub.id]: 'found' },
-            code: codeArr,
-            activeLine: rotLine,
-            status: {
-              vi: `Xoay kép LR (Bước 2/2): Xoay phải tại ${node.val}. Nhánh đã cân bằng!`,
-              en: `Double LR Rotation (Step 2/2): Right-rotate at ${node.val}. Subtree balanced!`
-            }
-          }));
+          if (steps) {
+            steps.push(makeSnap({
+              nodeStates: { [newSub.id]: 'found' },
+              code: codeArr,
+              activeLine: rotLine,
+              status: {
+                vi: `Xoay kép LR (Bước 2/2): Xoay phải tại ${node.val}. Nhánh đã cân bằng!`,
+                en: `Double LR Rotation (Step 2/2): Right-rotate at ${node.val}. Subtree balanced!`
+              }
+            }));
+          }
         } else if (rotType === 'RL') {
           node.right = rotateRight(node.right);
-          steps.push(makeSnap({
-            nodeStates: { [node.id]: 'danger', [node.right.id]: 'active' },
-            code: codeArr,
-            activeLine: rotLine,
-            status: {
-              vi: `Xoay kép RL (Bước 1/2): Xoay phải con phải của ${node.val}.`,
-              en: `Double RL Rotation (Step 1/2): Right-rotate right child of ${node.val}.`
-            }
-          }));
+          if (steps) {
+            steps.push(makeSnap({
+              nodeStates: { [node.id]: 'danger', [node.right.id]: 'active' },
+              code: codeArr,
+              activeLine: rotLine,
+              status: {
+                vi: `Xoay kép RL (Bước 1/2): Xoay phải con phải của ${node.val}.`,
+                en: `Double RL Rotation (Step 1/2): Right-rotate right child of ${node.val}.`
+              }
+            }));
+          }
           newSub = rotateLeft(node);
           attachSubtree(parent, isLeftChild, newSub);
-          steps.push(makeSnap({
-            nodeStates: { [newSub.id]: 'found' },
-            code: codeArr,
-            activeLine: rotLine,
-            status: {
-              vi: `Xoay kép RL (Bước 2/2): Xoay trái tại ${node.val}. Nhánh đã cân bằng!`,
-              en: `Double RL Rotation (Step 2/2): Left-rotate at ${node.val}. Subtree balanced!`
-            }
-          }));
+          if (steps) {
+            steps.push(makeSnap({
+              nodeStates: { [newSub.id]: 'found' },
+              code: codeArr,
+              activeLine: rotLine,
+              status: {
+                vi: `Xoay kép RL (Bước 2/2): Xoay trái tại ${node.val}. Nhánh đã cân bằng!`,
+                en: `Double RL Rotation (Step 2/2): Left-rotate at ${node.val}. Subtree balanced!`
+              }
+            }));
+          }
         }
 
         path[i] = newSub;
@@ -655,114 +907,116 @@
     }
   }
 
-  function attachSubtree(parent, isLeftChild, newSub) {
-    if (!parent) {
-      root = newSub;
-    } else if (isLeftChild) {
-      parent.left = newSub;
-    } else {
-      parent.right = newSub;
-    }
-  }
-
   function runRemove(val) {
-    const steps = [];
-    const nodeStates = {};
-    const edgeStates = {};
-
     if (!root) {
-      steps.push(makeSnap({
+      loadSnapshots([makeSnap({
         code: CODE.remove,
         activeLine: 0,
         status: { vi: `Cây rỗng, không thể xóa ${val}.`, en: `Tree is empty, cannot remove ${val}.` }
-      }));
-      loadSnapshots(steps);
+      })], false);
       return;
     }
+
+    const large = isLargeTree();
+    const t0 = performance.now();
+    const steps = large ? null : [];
+    const nodeStates = {};
+    const edgeStates = {};
 
     const path = [];
     let curr = root;
     while (curr && curr.val !== val) {
       path.push(curr);
-      nodeStates[curr.id] = 'active';
-      steps.push(makeSnap({
-        nodeStates,
-        edgeStates,
-        code: CODE.remove,
-        activeLine: 0,
-        status: {
-          vi: `Tìm nút ${val}: so sánh với ${curr.val}.`,
-          en: `Searching for ${val}: comparing with ${curr.val}.`
-        }
-      }));
-      nodeStates[curr.id] = 'visited';
+      if (steps) {
+        nodeStates[curr.id] = 'active';
+        steps.push(makeSnap({
+          nodeStates,
+          edgeStates,
+          code: CODE.remove,
+          activeLine: 0,
+          status: {
+            vi: `Tìm nút ${val}: so sánh với ${curr.val}.`,
+            en: `Searching for ${val}: comparing with ${curr.val}.`
+          }
+        }));
+        nodeStates[curr.id] = 'visited';
+      }
       if (val < curr.val) {
-        if (curr.left) edgeStates[`${curr.id}-${curr.left.id}`] = 'edge-active';
+        if (steps && curr.left) edgeStates[`${curr.id}-${curr.left.id}`] = 'edge-active';
         curr = curr.left;
       } else {
-        if (curr.right) edgeStates[`${curr.id}-${curr.right.id}`] = 'edge-active';
+        if (steps && curr.right) edgeStates[`${curr.id}-${curr.right.id}`] = 'edge-active';
         curr = curr.right;
       }
     }
 
     if (!curr) {
+      const ms = (performance.now() - t0).toFixed(3);
+      const snap = makeSnap({
+        nodeStates,
+        edgeStates,
+        code: CODE.remove,
+        activeLine: 0,
+        status: {
+          vi: `Không tìm thấy giá trị ${val} để xóa${large ? ` (${ms} ms)` : ''}.`,
+          en: `Value ${val} not found in the tree${large ? ` (${ms} ms)` : ''}.`
+        }
+      });
+      if (steps) {
+        steps.push(snap);
+        loadSnapshots(steps);
+      } else {
+        loadSnapshots([snap], false);
+      }
+      return;
+    }
+
+    if (steps) {
+      nodeStates[curr.id] = 'danger';
       steps.push(makeSnap({
         nodeStates,
         edgeStates,
         code: CODE.remove,
         activeLine: 0,
         status: {
-          vi: `Không tìm thấy giá trị ${val} để xóa.`,
-          en: `Value ${val} not found in the tree.`
+          vi: `Tìm thấy nút ${val} cần xóa.`,
+          en: `Found node ${val} to remove.`
         }
       }));
-      loadSnapshots(steps);
-      return;
     }
-
-    nodeStates[curr.id] = 'danger';
-    steps.push(makeSnap({
-      nodeStates,
-      edgeStates,
-      code: CODE.remove,
-      activeLine: 0,
-      status: {
-        vi: `Tìm thấy nút ${val} cần xóa.`,
-        en: `Found node ${val} to remove.`
-      }
-    }));
 
     const parent = path.length ? path[path.length - 1] : null;
     const isLeft = parent ? parent.left === curr : false;
 
-    // Case 1: Leaf
     if (!curr.left && !curr.right) {
       attachSubtree(parent, isLeft, null);
-      steps.push(makeSnap({
-        code: CODE.remove,
-        activeLine: 1,
-        status: {
-          vi: `Nút ${val} là nút lá, xóa trực tiếp khỏi cây.`,
-          en: `Node ${val} is a leaf, removed directly.`
-        }
-      }));
-    }
-    // Case 2: 1 child
-    else if (!curr.left || !curr.right) {
+      totalNodes--;
+      if (steps) {
+        steps.push(makeSnap({
+          code: CODE.remove,
+          activeLine: 1,
+          status: {
+            vi: `Nút ${val} là nút lá, xóa trực tiếp khỏi cây.`,
+            en: `Node ${val} is a leaf, removed directly.`
+          }
+        }));
+      }
+    } else if (!curr.left || !curr.right) {
       const child = curr.left || curr.right;
       attachSubtree(parent, isLeft, child);
-      steps.push(makeSnap({
-        nodeStates: { [child.id]: 'found' },
-        code: CODE.remove,
-        activeLine: 2,
-        status: {
-          vi: `Nút ${val} có 1 con (${child.val}), nối thẳng cha tới nút con này.`,
-          en: `Node ${val} has 1 child (${child.val}), bypassing directly to child.`
-        }
-      }));
-    }
-    // Case 3: 2 children -> Inorder Successor
-    else {
+      totalNodes--;
+      if (steps) {
+        steps.push(makeSnap({
+          nodeStates: { [child.id]: 'found' },
+          code: CODE.remove,
+          activeLine: 2,
+          status: {
+            vi: `Nút ${val} có 1 con (${child.val}), nối thẳng cha tới nút con này.`,
+            en: `Node ${val} has 1 child (${child.val}), bypassing directly to child.`
+          }
+        }));
+      }
+    } else {
       path.push(curr);
       let succParent = curr;
       let succ = curr.right;
@@ -771,35 +1025,36 @@
         succParent = succ;
         succ = succ.left;
       }
-      steps.push(makeSnap({
-        nodeStates: { [curr.id]: 'danger', [succ.id]: 'found' },
-        code: CODE.remove,
-        activeLine: 3,
-        status: {
-          vi: `Nút ${val} có 2 con. Nút hậu nhiệm (Inorder Successor) là ${succ.val}.`,
-          en: `Node ${val} has 2 children. Inorder Successor is ${succ.val}.`
-        }
-      }));
-
-      curr.val = succ.val;
-      if (succParent === curr) {
-        curr.right = succ.right;
-      } else {
-        succParent.left = succ.right;
+      if (steps) {
+        steps.push(makeSnap({
+          nodeStates: { [curr.id]: 'danger', [succ.id]: 'found' },
+          code: CODE.remove,
+          activeLine: 3,
+          status: {
+            vi: `Nút ${val} có 2 con. Nút hậu nhiệm (Inorder Successor) là ${succ.val}.`,
+            en: `Node ${val} has 2 children. Inorder Successor is ${succ.val}.`
+          }
+        }));
       }
 
-      steps.push(makeSnap({
-        nodeStates: { [curr.id]: 'found' },
-        code: CODE.remove,
-        activeLine: 3,
-        status: {
-          vi: `Thay thế giá trị bằng ${curr.val} và xóa nút hậu nhiệm cũ.`,
-          en: `Replaced value with ${curr.val} and removed the old successor node.`
-        }
-      }));
+      curr.val = succ.val;
+      if (succParent === curr) curr.right = succ.right;
+      else succParent.left = succ.right;
+      totalNodes--;
+
+      if (steps) {
+        steps.push(makeSnap({
+          nodeStates: { [curr.id]: 'found' },
+          code: CODE.remove,
+          activeLine: 3,
+          status: {
+            vi: `Thay thế giá trị bằng ${curr.val} và xóa nút hậu nhiệm cũ.`,
+            en: `Replaced value with ${curr.val} and removed the old successor node.`
+          }
+        }));
+      }
     }
 
-    // Update heights & rebalance if AVL
     for (let i = path.length - 1; i >= 0; i--) {
       updateHeight(path[i]);
     }
@@ -807,25 +1062,77 @@
       rebalancePath(path, steps, CODE.remove, 4, 4);
     }
 
-    loadSnapshots(steps);
+    if (large) {
+      const ms = (performance.now() - t0).toFixed(3);
+      loadSnapshots([makeSnap({
+        code: CODE.remove,
+        activeLine: 4,
+        status: {
+          vi: `Đã xóa nút ${val} khỏi cây (${ms} ms). Còn lại ${totalNodes.toLocaleString('vi-VN')} nút.`,
+          en: `Removed node ${val} (${ms} ms). ${totalNodes.toLocaleString('en-US')} nodes remaining.`
+        }
+      })], false);
+    } else {
+      loadSnapshots(steps);
+    }
   }
 
   function runPredSucc(val, isPred) {
-    const steps = [];
-    const nodeStates = {};
-    const edgeStates = {};
     const codeArr = isPred ? CODE.pred : CODE.succ;
 
     if (!root) {
-      steps.push(makeSnap({
+      loadSnapshots([makeSnap({
         code: codeArr,
         activeLine: 0,
         status: { vi: 'Cây đang rỗng.', en: 'Tree is empty.' }
-      }));
-      loadSnapshots(steps);
+      })], false);
       return;
     }
 
+    if (isLargeTree()) {
+      const t0 = performance.now();
+      const nodeStates = {};
+      let curr = root;
+      let best = null;
+      while (curr) {
+        if (isPred) {
+          if (val > curr.val) {
+            best = curr;
+            curr = curr.right;
+          } else {
+            curr = curr.left;
+          }
+        } else {
+          if (val < curr.val) {
+            best = curr;
+            curr = curr.left;
+          } else {
+            curr = curr.right;
+          }
+        }
+      }
+      if (best) nodeStates[best.id] = 'found';
+      const ms = (performance.now() - t0).toFixed(3);
+      loadSnapshots([makeSnap({
+        nodeStates,
+        code: codeArr,
+        activeLine: 4,
+        status: best
+          ? {
+              vi: `${isPred ? 'Tiền nhiệm' : 'Hậu nhiệm'} của ${val} là ${best.val} (${ms} ms).`,
+              en: `${isPred ? 'Predecessor' : 'Successor'} of ${val} is ${best.val} (${ms} ms).`
+            }
+          : {
+              vi: `Không tồn tại ${isPred ? 'tiền nhiệm' : 'hậu nhiệm'} của ${val} (${ms} ms).`,
+              en: `No ${isPred ? 'predecessor' : 'successor'} exists for ${val} (${ms} ms).`
+            }
+      })], false);
+      return;
+    }
+
+    const steps = [];
+    const nodeStates = {};
+    const edgeStates = {};
     let curr = root;
     let best = null;
     while (curr) {
@@ -927,9 +1234,6 @@
   }
 
   function runTraverse(type) {
-    const steps = [];
-    const nodeStates = {};
-    const visited = [];
     const labels = {
       inorder: 'Inorder (LNR)',
       preorder: 'Preorder (NLR)',
@@ -940,14 +1244,80 @@
     const codeArr = CODE[type];
 
     if (!root) {
-      steps.push(makeSnap({
+      loadSnapshots([makeSnap({
         code: codeArr,
         activeLine: 0,
         status: { vi: 'Cây rỗng, không có nút để duyệt.', en: 'Tree is empty, nothing to traverse.' }
-      }));
-      loadSnapshots(steps);
+      })], false);
       return;
     }
+
+    // Iterative preview traversal for Large Mode (prevents stack overflow & DOM freeze)
+    if (isLargeTree()) {
+      const t0 = performance.now();
+      const preview = [];
+      if (type === 'inorder') {
+        const st = [];
+        let c = root;
+        while ((c || st.length) && preview.length < TRAVERSAL_PREVIEW_LIMIT) {
+          while (c) { st.push(c); c = c.left; }
+          c = st.pop();
+          preview.push(c.val);
+          c = c.right;
+        }
+      } else if (type === 'preorder') {
+        const st = [root];
+        while (st.length && preview.length < TRAVERSAL_PREVIEW_LIMIT) {
+          const n = st.pop();
+          preview.push(n.val);
+          if (n.right) st.push(n.right);
+          if (n.left) st.push(n.left);
+        }
+      } else if (type === 'postorder') {
+        const st = [];
+        let c = root;
+        let lastVisited = null;
+        while ((c || st.length) && preview.length < TRAVERSAL_PREVIEW_LIMIT) {
+          if (c) {
+            st.push(c);
+            c = c.left;
+          } else {
+            const peek = st[st.length - 1];
+            if (peek.right && lastVisited !== peek.right) {
+              c = peek.right;
+            } else {
+              preview.push(peek.val);
+              lastVisited = st.pop();
+            }
+          }
+        }
+      } else {
+        const q = [root];
+        let head = 0;
+        while (head < q.length && preview.length < TRAVERSAL_PREVIEW_LIMIT) {
+          const n = q[head++];
+          preview.push(n.val);
+          if (n.left) q.push(n.left);
+          if (n.right) q.push(n.right);
+        }
+      }
+      preview.push('...');
+      const ms = (performance.now() - t0).toFixed(2);
+      loadSnapshots([makeSnap({
+        code: codeArr,
+        activeLine: -1,
+        traversal: { label: `${label} (${TRAVERSAL_PREVIEW_LIMIT} đầu)`, values: preview },
+        status: {
+          vi: `Duyệt ${label} (trích ${TRAVERSAL_PREVIEW_LIMIT} phần tử đầu trên ${totalNodes.toLocaleString('vi-VN')} nút, ${ms} ms).`,
+          en: `${label} preview (first ${TRAVERSAL_PREVIEW_LIMIT} of ${totalNodes.toLocaleString('en-US')} nodes, ${ms} ms).`
+        }
+      })], false);
+      return;
+    }
+
+    const steps = [];
+    const nodeStates = {};
+    const visited = [];
 
     function visit(node, visitLine) {
       nodeStates[node.id] = 'active';
@@ -1014,7 +1384,7 @@
     const positions = new Map();
     if (!treeRoot) return positions;
 
-    const X_STEP = 54;
+    const X_STEP = 56;
     const Y_STEP = 74;
     let index = 0;
 
@@ -1027,7 +1397,6 @@
     }
     assign(treeRoot, 0);
 
-    // Center horizontally around root's x = 0
     const rootPos = positions.get(treeRoot.id);
     const offsetX = rootPos ? rootPos.x : 0;
     for (const pos of positions.values()) {
@@ -1047,10 +1416,8 @@
     dom.timelineSlider.value = idx;
     dom.stepCounter.textContent = `${snapshots.length > 1 ? idx + 1 : 0} / ${snapshots.length > 1 ? snapshots.length : 0}`;
 
-    // Status panel
     dom.statusText.textContent = snap.status[lang] || snap.status.vi || '';
 
-    // Pseudocode panel
     if (snap.code && snap.code.length) {
       dom.codeLines.innerHTML = snap.code
         .map((line, i) => `<span class="code-line ${i === snap.activeLine ? 'active-line' : ''}">${escapeHtml(line)}</span>`)
@@ -1059,7 +1426,6 @@
       dom.codeLines.innerHTML = `<span class="code-line" style="color:#888">// ${lang === 'vi' ? 'Mã giả sẽ hiển thị khi chạy thuật toán' : 'Pseudocode appears during execution'}</span>`;
     }
 
-    // Traversal banner
     if (snap.traversal && snap.traversal.values.length) {
       dom.traversalBar.classList.remove('hidden');
       dom.traversalLabel.textContent = snap.traversal.label + ':';
@@ -1070,15 +1436,12 @@
       dom.traversalBar.classList.add('hidden');
     }
 
-    // Empty hint
     dom.emptyHint.classList.toggle('hidden', !!snap.tree);
 
-    // Compute positions & diff SVG DOM
     const posMap = computeLayout(snap.tree);
     const activeNodeIds = new Set();
     const activeEdgeKeys = new Set();
 
-    // 1. Edges
     function syncEdges(n) {
       if (!n) return;
       const p1 = posMap.get(n.id);
@@ -1092,17 +1455,12 @@
         if (!line) {
           line = document.createElementNS(SVG_NS, 'line');
           line.setAttribute('data-edge', key);
-          line.setAttribute('x1', p1.x);
-          line.setAttribute('y1', p1.y);
-          line.setAttribute('x2', p2.x);
-          line.setAttribute('y2', p2.y);
           dom.edgesLayer.appendChild(line);
-        } else {
-          line.setAttribute('x1', p1.x);
-          line.setAttribute('y1', p1.y);
-          line.setAttribute('x2', p2.x);
-          line.setAttribute('y2', p2.y);
         }
+        line.setAttribute('x1', p1.x);
+        line.setAttribute('y1', p1.y);
+        line.setAttribute('x2', p2.x);
+        line.setAttribute('y2', p2.y);
 
         const edgeCls = snap.edgeStates[key] || '';
         line.setAttribute('class', `tree-edge ${edgeCls}`);
@@ -1111,14 +1469,12 @@
     }
     syncEdges(snap.tree);
 
-    // Remove obsolete edges
     Array.from(dom.edgesLayer.children).forEach((el) => {
       if (!activeEdgeKeys.has(el.getAttribute('data-edge'))) {
         el.remove();
       }
     });
 
-    // 2. Nodes
     for (const [id, info] of posMap.entries()) {
       const idStr = String(id);
       activeNodeIds.add(idStr);
@@ -1156,10 +1512,17 @@
         g.style.transform = `translate(${info.x}px, ${info.y}px)`;
       }
 
-      g.setAttribute('data-val', info.node.val);
+      const valStr = String(info.node.val);
+      g.setAttribute('data-val', valStr);
       const stateCls = snap.nodeStates[id] ? `state-${snap.nodeStates[id]}` : '';
       g.setAttribute('class', `tree-node ${stateCls}`);
-      g.querySelector('.node-val').textContent = info.node.val;
+
+      const valEl = g.querySelector('.node-val');
+      valEl.textContent = valStr;
+      // Auto-fit font size for large numbers (e.g., 1000000)
+      if (valStr.length >= 7) valEl.style.fontSize = '9px';
+      else if (valStr.length >= 5) valEl.style.fontSize = '11px';
+      else valEl.style.fontSize = '13px';
 
       const meta = g.querySelector('.node-meta');
       if (mode === 'avl') {
@@ -1172,7 +1535,6 @@
       }
     }
 
-    // Remove obsolete nodes
     Array.from(dom.nodesLayer.children).forEach((el) => {
       if (!activeNodeIds.has(el.getAttribute('data-id'))) {
         el.remove();
@@ -1229,7 +1591,7 @@
   function resetView() {
     const rect = dom.svg.getBoundingClientRect();
     view.x = rect.width / 2;
-    view.y = 75;
+    view.y = isLargeTree() ? 95 : 75;
     view.scale = 1;
     applyViewport();
   }
@@ -1277,12 +1639,15 @@
     window.addEventListener('resize', resetView);
   }
 
-  // -------------------- TREE PRESETS --------------------
-  function buildFromArray(arr, msgVi, msgEn) {
+  // -------------------- BUILD & RAW FILE IMPORT --------------------
+  function buildFromArray(arr, msgVi, msgEn, importMeta = null) {
     root = null;
-    for (const v of arr) {
-      root = silentInsert(root, v);
+    totalNodes = 0;
+    nextNodeId = 1;
+    for (let i = 0; i < arr.length; i++) {
+      silentInsertIterative(arr[i]);
     }
+    lastImportMeta = importMeta;
     loadSnapshots([
       makeSnap({
         status: { vi: msgVi, en: msgEn }
@@ -1291,13 +1656,56 @@
     resetView();
   }
 
+  async function handleRawFileImport(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    setLoading(true, `${I18N[lang].loadingFile} (${file.name})`);
+
+    // Yield a frame so loading overlay paints before heavy parsing/inserting
+    setTimeout(async () => {
+      try {
+        const t0 = performance.now();
+        const rawText = await file.text();
+        const numbers = parseRawNumbers(rawText);
+
+        if (numbers.length === 0) {
+          setLoading(false);
+          alert(I18N[lang].emptyFileErr);
+          return;
+        }
+
+        root = null;
+        totalNodes = 0;
+        nextNodeId = 1;
+        for (let i = 0; i < numbers.length; i++) {
+          silentInsertIterative(numbers[i]);
+        }
+
+        const elapsedMs = (performance.now() - t0).toFixed(1);
+        lastImportMeta = {
+          name: file.name,
+          rawCount: numbers.length,
+          uniqueCount: totalNodes,
+          elapsedMs
+        };
+
+        const msgVi = `Đã nạp file "${file.name}": ${numbers.length.toLocaleString('vi-VN')} số thô → ${totalNodes.toLocaleString('vi-VN')} nút duy nhất (chiều cao ${getHeight(root)}) trong ${elapsedMs} ms.`;
+        const msgEn = `Imported "${file.name}": ${numbers.length.toLocaleString('en-US')} raw numbers → ${totalNodes.toLocaleString('en-US')} unique nodes (height ${getHeight(root)}) in ${elapsedMs} ms.`;
+
+        loadSnapshots([makeSnap({ status: { vi: msgVi, en: msgEn } })], false);
+        resetView();
+      } catch (err) {
+        alert('Error: ' + err.message);
+      } finally {
+        setLoading(false);
+        event.target.value = '';
+      }
+    }, 30);
+  }
+
   function parseNumberList(raw) {
-    return raw
-      .split(/[\s,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => Number(s))
-      .filter((n) => Number.isInteger(n) && n >= -9999 && n <= 9999);
+    return parseRawNumbers(raw);
   }
 
   // -------------------- UI & EVENTS --------------------
@@ -1310,6 +1718,7 @@
       }
     });
     dom.btnLang.textContent = lang.toUpperCase();
+    updateStatsBanner();
     if (snapshots.length) {
       renderSnapshot(currentStep);
     }
@@ -1326,8 +1735,25 @@
           b.classList.toggle('active', b.dataset.mode === mode);
           b.setAttribute('aria-selected', b.dataset.mode === mode);
         });
-        const keys = collectKeysPreorder(root);
-        buildFromArray(keys, I18N.vi.modeSwitched(mode), I18N.en.modeSwitched(mode));
+
+        const rebuild = () => {
+          const t0 = performance.now();
+          const keys = collectKeysPreorderIterative(root);
+          const meta = lastImportMeta ? { ...lastImportMeta } : null;
+          buildFromArray(keys, I18N.vi.modeSwitched(mode), I18N.en.modeSwitched(mode), meta);
+          if (meta) {
+            meta.elapsedMs = (performance.now() - t0).toFixed(1);
+            updateStatsBanner();
+          }
+          setLoading(false);
+        };
+
+        if (totalNodes > 20000) {
+          setLoading(true, I18N[lang].loadingRebuild);
+          setTimeout(rebuild, 30);
+        } else {
+          rebuild();
+        }
       });
     });
 
@@ -1373,6 +1799,12 @@
       });
     });
 
+    // Raw File Import (.txt / .csv)
+    $('#btn-import-file').addEventListener('click', () => {
+      dom.rawFileInput.click();
+    });
+    dom.rawFileInput.addEventListener('change', handleRawFileImport);
+
     // Create presets
     $('#btn-create-empty').addEventListener('click', () => {
       buildFromArray([], 'Đã xóa toàn bộ cây (cây rỗng).', 'Cleared the tree (empty).');
@@ -1405,7 +1837,7 @@
     const doCreateCustom = () => {
       const arr = parseNumberList($('#input-create-custom').value);
       if (!arr.length) return alert(I18N[lang].invalidInput);
-      buildFromArray(arr, `Đã tạo cây từ danh sách: [${arr.join(', ')}]`, `Created tree from: [${arr.join(', ')}]`);
+      buildFromArray(arr, `Đã tạo cây từ danh sách (${arr.length} số).`, `Created tree from list (${arr.length} numbers).`);
     };
     $('#btn-create-custom').addEventListener('click', doCreateCustom);
     $('#input-create-custom').addEventListener('keydown', (e) => { if (e.key === 'Enter') doCreateCustom(); });

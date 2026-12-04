@@ -236,10 +236,84 @@ html, body {
   pointer-events: none;
 }
 
+/* Large Dataset Stats Banner */
+#stats-banner {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  background: rgba(17, 17, 17, 0.9);
+  color: #f3f3f3;
+  padding: 7px 12px;
+  border-radius: 3px;
+  border-left: 4px solid var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  max-width: calc(100% - 110px);
+  z-index: 22;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+}
+
+.stats-badge {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  padding: 2px 6px;
+  border-radius: 2px;
+  white-space: nowrap;
+}
+
+#stats-text {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+/* Loading Overlay */
+#loading-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 80;
+}
+
+.loading-box {
+  background: #111111;
+  color: #ffffff;
+  padding: 18px 26px;
+  border-radius: 4px;
+  border-top: 3px solid var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.spinner {
+  width: 20px;
+  height: 20px;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
 /* Traversal Output Banner */
 #traversal-bar {
   position: absolute;
-  top: 12px;
+  top: 52px;
   left: 50%;
   transform: translateX(-50%);
   background: rgba(0, 0, 0, 0.85);
@@ -313,7 +387,7 @@ html, body {
 
 .tree-node text.node-val {
   fill: #222222;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   text-anchor: middle;
   dominant-baseline: central;
@@ -497,6 +571,17 @@ html, body {
 
 .sub-btn:hover {
   background: #333333;
+}
+
+.sub-btn.file-btn {
+  background: #ffffff;
+  color: #111111;
+  font-weight: 700;
+}
+
+.sub-btn.file-btn:hover {
+  background: #111111;
+  color: #ffffff;
 }
 
 .sub-divider {
