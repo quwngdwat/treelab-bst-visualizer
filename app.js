@@ -1,6 +1,10 @@
 /* =========================================================
    TreeLab — VisuAlgo Style BST & AVL Visualizer
-   Supports Raw File Import (.txt / .csv) up to 1,000,000+ nodes
+   Optimized:
+   1. Full-Tree High-Performance Canvas Renderer (LOD + Culling)
+      for 100,000+ nodes (no depth cap!)
+   2. Large-Data Lazy Step-by-Step Engine with 10-Step Sliding Window
+      (when > 10 steps, oldest step is dropped & next step is generated)
    Pure Vanilla JS (No external dependencies)
    ========================================================= */
 
@@ -8,8 +12,9 @@
   'use strict';
 
   const LARGE_THRESHOLD = 150;
-  const PREVIEW_MAX_DEPTH = 5;
-  const TRAVERSAL_PREVIEW_LIMIT = 40;
+  const LARGE_STEP_WINDOW = 10;     // Max steps kept in sliding window
+  const LARGE_FASTFWD_CAP = 500;    // Safety cap when clicking "Last Step" on huge traversals
+  const TRAVERSAL_CHIP_LIMIT = 24;  // Max chips shown in traversal bar in large mode
 
   // -------------------- I18N DICTIONARY --------------------
   const I18N = {
@@ -34,6 +39,7 @@
       go: 'Chạy',
       speed: 'Tốc độ',
       largeModeBadge: 'CHẾ ĐỘ DỮ LIỆU LỚN',
+      stepWindowLabel: 'Cửa sổ 10 bước:',
       loadingFile: 'Đang đọc file và dựng cây...',
       loadingRebuild: 'Đang dựng lại cây...',
       readyStatus: 'Sẵn sàng. Chọn một thao tác ở menu bên trái hoặc nạp file .txt.',
@@ -62,6 +68,7 @@
       go: 'Go',
       speed: 'Speed',
       largeModeBadge: 'LARGE DATA MODE',
+      stepWindowLabel: '10-Step Window:',
       loadingFile: 'Reading file & building tree...',
       loadingRebuild: 'Rebuilding tree...',
       readyStatus: 'Ready. Pick an operation from the left menu or import a .txt file.',
@@ -152,17 +159,41 @@
   let totalNodes = 0;
 
   let lastImportMeta = null; // { name, rawCount, uniqueCount, elapsedMs }
+
+  // Small/Medium Mode Snapshots
   let snapshots = [];
   let currentStep = 0;
+
+  // Large Mode Lazy Sliding-Window Stream (max 10 steps)
+  let stream = null; // { gen, window: [], cursor: 0, totalGenerated: 0, done: false }
+
+  // Large Mode Full-Tree Flat Layout Cache (TypedArrays for 100k+ nodes)
+  let largeLayout = {
+    count: 0,
+    maxDepth: 0,
+    minX: 0,
+    maxX: 0,
+    maxY: 0,
+    xs: null,        // Float32Array
+    ys: null,        // Float32Array
+    depths: null,    // Int32Array
+    parentIdx: null, // Int32Array (-1 for root)
+    nodes: null,     // Array<Node>
+    idToIdx: null    // Map<nodeId, idx>
+  };
+
   let isPlaying = false;
   let playTimer = null;
   let speed = 1.0;
+  let canvasRafId = null;
 
   // Viewport Pan & Zoom
   const view = {
     x: 0,
     y: 70,
     scale: 1,
+    fitScaleX: 1,
+    fitScaleY: 1,
     dragging: false,
     startX: 0,
     startY: 0,
@@ -176,6 +207,8 @@
 
   const dom = {
     svg: $('#viz-svg'),
+    canvas: $('#viz-canvas'),
+    ctx: $('#viz-canvas').getContext('2d'),
     viewport: $('#viewport-group'),
     edgesLayer: $('#edges-layer'),
     nodesLayer: $('#nodes-layer'),
@@ -183,6 +216,8 @@
     zoomIndicator: $('#zoom-indicator'),
     statsBanner: $('#stats-banner'),
     statsText: $('#stats-text'),
+    stepWindowBar: $('#step-window-bar'),
+    stepWindowChips: $('#step-window-chips'),
     loadingOverlay: $('#loading-overlay'),
     loadingText: $('#loading-text'),
     rawFileInput: $('#raw-file-input'),
@@ -318,7 +353,6 @@
       }
     }
 
-    // Backtrack heights & rebalance if AVL
     for (let i = path.length - 1; i >= 0; i--) {
       const node = path[i];
       const oldH = node.height;
@@ -338,7 +372,6 @@
             newSub = rotateLeft(node);
           }
           attachSubtree(parent, isLeft, newSub);
-          // After a single AVL insert rotation, subtree height is restored
           break;
         }
       }
@@ -347,7 +380,6 @@
     return true;
   }
 
-  // Iterative preorder key collection (no stack overflow on 1M nodes)
   function collectKeysPreorderIterative(startNode) {
     const out = [];
     if (!startNode) return out;
@@ -361,30 +393,123 @@
     return out;
   }
 
-  // Clone tree for snapshot — automatically capped at PREVIEW_MAX_DEPTH in Large Mode
-  function cloneTreeForSnapshot(startNode, maxDepth) {
+  function cloneTreeFull(startNode) {
     if (!startNode) return null;
-    function cloneRec(n, depth) {
-      if (!n) return null;
-      const copy = {
-        id: n.id,
-        val: n.val,
-        height: n.height,
-        bf: getBF(n),
-        left: null,
-        right: null
-      };
-      if (depth < maxDepth) {
-        copy.left = cloneRec(n.left, depth + 1);
-        copy.right = cloneRec(n.right, depth + 1);
-      }
-      return copy;
-    }
-    return cloneRec(startNode, 1);
+    return {
+      id: startNode.id,
+      val: startNode.val,
+      height: startNode.height,
+      bf: getBF(startNode),
+      left: cloneTreeFull(startNode.left),
+      right: cloneTreeFull(startNode.right)
+    };
   }
 
   function isLargeTree() {
     return totalNodes > LARGE_THRESHOLD;
+  }
+
+  // -------------------- FULL-TREE LAYOUT FOR LARGE DATA (ITERATIVE) --------------------
+  const LARGE_X_STEP = 56;
+  const LARGE_Y_STEP = 74;
+
+  function rebuildLargeLayout() {
+    if (!root || totalNodes === 0) {
+      largeLayout.count = 0;
+      largeLayout.maxDepth = 0;
+      largeLayout.idToIdx = new Map();
+      return;
+    }
+
+    const N = totalNodes;
+    const xs = new Float32Array(N);
+    const ys = new Float32Array(N);
+    const depths = new Int32Array(N);
+    const parentIdx = new Int32Array(N);
+    const nodes = new Array(N);
+    const idToIdx = new Map();
+
+    // Iterative Inorder Traversal with explicit stack (no recursion limit!)
+    const stackNode = [];
+    const stackDepth = [];
+    const stackParent = [];
+
+    let curr = root;
+    let currDepth = 0;
+    let currParent = null;
+    let idx = 0;
+    let maxDepth = 0;
+    let rootIdx = 0;
+
+    // First assign parent links temporarily via Map or parent reference during push
+    const parentRef = new Array(N);
+
+    while (curr || stackNode.length > 0) {
+      while (curr) {
+        stackNode.push(curr);
+        stackDepth.push(currDepth);
+        stackParent.push(currParent);
+        currParent = curr;
+        curr = curr.left;
+        currDepth++;
+      }
+      const node = stackNode.pop();
+      const d = stackDepth.pop();
+      const p = stackParent.pop();
+
+      xs[idx] = idx * LARGE_X_STEP;
+      ys[idx] = d * LARGE_Y_STEP;
+      depths[idx] = d;
+      nodes[idx] = node;
+      parentRef[idx] = p;
+      idToIdx.set(node.id, idx);
+
+      if (d > maxDepth) maxDepth = d;
+      if (node === root) rootIdx = idx;
+
+      idx++;
+      currParent = node;
+      curr = node.right;
+      currDepth = d + 1;
+    }
+
+    const actualCount = idx;
+    const rootX = xs[rootIdx];
+    let minX = Infinity;
+    let maxX = -Infinity;
+
+    for (let i = 0; i < actualCount; i++) {
+      const shiftedX = xs[i] - rootX;
+      xs[i] = shiftedX;
+      if (shiftedX < minX) minX = shiftedX;
+      if (shiftedX > maxX) maxX = shiftedX;
+      const p = parentRef[i];
+      parentIdx[i] = p ? (idToIdx.get(p.id) ?? -1) : -1;
+    }
+
+    largeLayout = {
+      count: actualCount,
+      maxDepth,
+      minX,
+      maxX,
+      maxY: maxDepth * LARGE_Y_STEP,
+      xs,
+      ys,
+      depths,
+      parentIdx,
+      nodes,
+      idToIdx
+    };
+  }
+
+  function syncRendererMode() {
+    const large = isLargeTree();
+    dom.svg.classList.toggle('hidden', large);
+    dom.canvas.classList.toggle('hidden', !large);
+    if (!large) {
+      dom.stepWindowBar.classList.add('hidden');
+    }
+    updateStatsBanner();
   }
 
   function updateStatsBanner() {
@@ -398,9 +523,9 @@
     const srcPart = meta && meta.name ? `${meta.name} | ` : '';
     const timePart = meta && meta.elapsedMs != null ? ` | ${meta.elapsedMs} ms` : '';
     if (lang === 'vi') {
-      dom.statsText.textContent = `${srcPart}${totalNodes.toLocaleString('vi-VN')} nút | Chiều cao: ${h}${timePart} | Đang xem trước ${PREVIEW_MAX_DEPTH} tầng đầu`;
+      dom.statsText.textContent = `${srcPart}${totalNodes.toLocaleString('vi-VN')} nút | Chiều cao: ${h}${timePart} | Toàn cảnh Canvas (Cuộn chuột để phóng to từng nút)`;
     } else {
-      dom.statsText.textContent = `${srcPart}${totalNodes.toLocaleString('en-US')} nodes | Height: ${h}${timePart} | Previewing top ${PREVIEW_MAX_DEPTH} levels`;
+      dom.statsText.textContent = `${srcPart}${totalNodes.toLocaleString('en-US')} nodes | Height: ${h}${timePart} | Full-Tree Canvas (Scroll to zoom into nodes)`;
     }
   }
 
@@ -413,7 +538,421 @@
     }
   }
 
-  // -------------------- SNAPSHOT RECORDING --------------------
+  // -------------------- ANISOTROPIC VIEWPORT SCALING FOR FULL-TREE CANVAS --------------------
+  function getCanvasScales() {
+    const sx = view.scale;
+    // Keep full tree height comfortably visible when zoomed out; converge to 1:1 when zoomed in
+    const sy = sx >= view.fitScaleY ? sx : view.fitScaleY;
+    return { sx, sy };
+  }
+
+  function resizeCanvasIfNeeded() {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = dom.canvas.getBoundingClientRect();
+    const w = Math.max(1, Math.round(rect.width * dpr));
+    const h = Math.max(1, Math.round(rect.height * dpr));
+    if (dom.canvas.width !== w || dom.canvas.height !== h) {
+      dom.canvas.width = w;
+      dom.canvas.height = h;
+    }
+    return { width: rect.width, height: rect.height, dpr };
+  }
+
+  function requestCanvasRender() {
+    if (!isLargeTree()) return;
+    if (canvasRafId) return;
+    canvasRafId = requestAnimationFrame(() => {
+      canvasRafId = null;
+      renderLargeCanvas();
+    });
+  }
+
+  function getThemeColors() {
+    const cs = getComputedStyle(document.body);
+    return {
+      accent: cs.getPropertyValue('--accent').trim() || '#ff8a27',
+      accentDark: cs.getPropertyValue('--accent-dark').trim() || '#d96c0f',
+      accentText: cs.getPropertyValue('--accent-text').trim() || '#ffffff',
+      found: cs.getPropertyValue('--node-found-fill').trim() || '#52bc69',
+      danger: cs.getPropertyValue('--node-danger-fill').trim() || '#d9513c',
+      visited: cs.getPropertyValue('--node-visited-fill').trim() || '#2ebbd1'
+    };
+  }
+
+  function getActiveLargeStep() {
+    if (stream && stream.window.length > 0) {
+      return stream.window[stream.cursor];
+    }
+    return null;
+  }
+
+  // -------------------- HIGH-PERFORMANCE FULL-TREE CANVAS RENDERER --------------------
+  function renderLargeCanvas() {
+    const { width, height, dpr } = resizeCanvasIfNeeded();
+    const ctx = dom.ctx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const N = largeLayout.count;
+    dom.emptyHint.classList.toggle('hidden', N > 0);
+    if (N === 0) return;
+
+    const { sx, sy } = getCanvasScales();
+    const { xs, ys, depths, parentIdx, nodes, idToIdx } = largeLayout;
+    const colors = getThemeColors();
+
+    // Visible world bounds (with padding)
+    const padX = 60 / sx;
+    const padY = 60 / sy;
+    const minWx = (0 - view.x) / sx - padX;
+    const maxWx = (width - view.x) / sx + padX;
+    const minWy = (0 - view.y) / sy - padY;
+    const maxWy = (height - view.y) / sy + padY;
+
+    // Binary search X range since inorder xs[] is strictly sorted!
+    let lo = 0, hi = N - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (xs[mid] < minWx) lo = mid + 1;
+      else hi = mid;
+    }
+    const startIdx = Math.max(0, lo - 1);
+
+    lo = startIdx; hi = N - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (xs[mid] > maxWx) hi = mid - 1;
+      else lo = mid;
+    }
+    const endIdx = Math.min(N - 1, lo + 1);
+    const visibleRange = endIdx - startIdx + 1;
+
+    // Level of Detail (LOD) thresholds
+    const detailedNodes = sx >= 0.36; // Full circles + text
+    const mediumDots = sx >= 0.06 && !detailedNodes;
+
+    // 1. Draw Background Edges (Viewport Culled, Stride-Optimized for 60fps on 100k+ nodes)
+    const edgeBudget = view.dragging ? 18000 : 45000;
+    const edgeStride = visibleRange > edgeBudget ? Math.ceil(visibleRange / edgeBudget) : 1;
+
+    ctx.beginPath();
+    ctx.strokeStyle = detailedNodes ? '#444444' : 'rgba(55, 65, 81, 0.30)';
+    ctx.lineWidth = detailedNodes ? Math.max(1.2, 2.2 * sx) : 1;
+
+    // Always draw top 8 levels so tree crown is crystal clear even when strided
+    for (let i = startIdx; i <= endIdx; i++) {
+      const pIdx = parentIdx[i];
+      if (pIdx < 0) continue;
+      if (edgeStride > 1 && depths[i] > 8 && (i % edgeStride !== 0)) continue;
+
+      const x1 = xs[pIdx];
+      const y1 = ys[pIdx];
+      const x2 = xs[i];
+      const y2 = ys[i];
+      if ((y1 < minWy && y2 < minWy) || (y1 > maxWy && y2 > maxWy)) continue;
+
+      ctx.moveTo(x1 * sx + view.x, y1 * sy + view.y);
+      ctx.lineTo(x2 * sx + view.x, y2 * sy + view.y);
+    }
+    ctx.stroke();
+
+    // 2. Draw Background Nodes (LOD)
+    const activeStep = getActiveLargeStep();
+    const nodeStates = activeStep ? activeStep.nodeStates : null;
+    const edgeStates = activeStep ? activeStep.edgeStates : null;
+
+    if (!detailedNodes) {
+      // Overview / Medium LOD: Ultra-fast batched rectangles
+      const dotSize = mediumDots ? 3.5 : 2.2;
+      const half = dotSize * 0.5;
+      const nodeBudget = view.dragging ? 35000 : 120000;
+      const nodeStride = visibleRange > nodeBudget ? Math.ceil(visibleRange / nodeBudget) : 1;
+
+      ctx.fillStyle = '#3b82f6';
+      for (let i = startIdx; i <= endIdx; i += nodeStride) {
+        const y = ys[i];
+        if (y < minWy || y > maxWy) continue;
+        const px = xs[i] * sx + view.x;
+        const py = y * sy + view.y;
+        ctx.fillRect(px - half, py - half, dotSize, dotSize);
+      }
+    } else {
+      // Detailed LOD: Full VisuAlgo-style circles + values + AVL meta
+      const r = Math.min(24, Math.max(10, 21 * sx));
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let i = startIdx; i <= endIdx; i++) {
+        const y = ys[i];
+        if (y < minWy || y > maxWy) continue;
+        const n = nodes[i];
+        if (nodeStates && nodeStates[n.id]) continue; // Drawn on highlight overlay
+
+        const px = xs[i] * sx + view.x;
+        const py = y * sy + view.y;
+
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = Math.max(1.2, 2.4 * sx);
+        ctx.strokeStyle = '#333333';
+        ctx.stroke();
+
+        if (r >= 11) {
+          const valStr = String(n.val);
+          const baseFont = valStr.length >= 7 ? 9 : valStr.length >= 5 ? 10.5 : 12.5;
+          ctx.font = `700 ${Math.max(8, baseFont * Math.min(1.1, sx))}px "Segoe UI", sans-serif`;
+          ctx.fillStyle = '#222222';
+          ctx.fillText(valStr, px, py);
+        }
+
+        if (mode === 'avl' && r >= 15) {
+          const bf = getBF(n);
+          const bfStr = bf > 0 ? `+${bf}` : `${bf}`;
+          ctx.font = `700 ${Math.max(8, 9.5 * Math.min(1.1, sx))}px Consolas, monospace`;
+          ctx.fillStyle = Math.abs(bf) > 1 ? '#d9513c' : '#555555';
+          ctx.fillText(`h:${n.height} bf:${bfStr}`, px, py + r + 10);
+        }
+      }
+    }
+
+    // 3. Draw Highlighted Edges (Active Step Path — ALWAYS visible at full clarity!)
+    if (edgeStates) {
+      for (const key in edgeStates) {
+        const dash = key.indexOf('-');
+        if (dash < 0) continue;
+        const id1 = Number(key.slice(0, dash));
+        const id2 = Number(key.slice(dash + 1));
+        const i1 = idToIdx.get(id1);
+        const i2 = idToIdx.get(id2);
+        if (i1 === undefined || i2 === undefined) continue;
+
+        const cls = edgeStates[key];
+        ctx.beginPath();
+        ctx.strokeStyle = cls === 'edge-found' ? colors.found : colors.accent;
+        ctx.lineWidth = detailedNodes ? Math.max(3, 4 * sx) : 3;
+        ctx.moveTo(xs[i1] * sx + view.x, ys[i1] * sy + view.y);
+        ctx.lineTo(xs[i2] * sx + view.x, ys[i2] * sy + view.y);
+        ctx.stroke();
+      }
+    }
+
+    // 4. Draw Highlighted Nodes (ALWAYS visible even in 100k overview!)
+    if (nodeStates) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const idStr in nodeStates) {
+        const id = Number(idStr);
+        const idx = idToIdx.get(id);
+        if (idx === undefined) continue;
+        const n = nodes[idx];
+        const st = nodeStates[idStr];
+
+        const px = xs[idx] * sx + view.x;
+        const py = ys[idx] * sy + view.y;
+
+        let fill = colors.accent;
+        let stroke = colors.accentDark;
+        let textCol = colors.accentText;
+        if (st === 'found') { fill = colors.found; stroke = '#2b7a3d'; textCol = '#ffffff'; }
+        else if (st === 'danger') { fill = colors.danger; stroke = '#9c2b19'; textCol = '#ffffff'; }
+        else if (st === 'visited') { fill = colors.visited; stroke = '#1b8b9e'; textCol = '#ffffff'; }
+
+        const r = detailedNodes
+          ? Math.min(24, Math.max(12, 21 * sx))
+          : (st === 'active' || st === 'found' || st === 'danger' ? 7.5 : 4.8);
+
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.lineWidth = detailedNodes ? Math.max(1.8, 2.6 * sx) : 1.8;
+        ctx.strokeStyle = detailedNodes ? stroke : '#111111';
+        ctx.stroke();
+
+        if (detailedNodes) {
+          const valStr = String(n.val);
+          const baseFont = valStr.length >= 7 ? 9 : valStr.length >= 5 ? 10.5 : 12.5;
+          ctx.font = `700 ${Math.max(8, baseFont * Math.min(1.1, sx))}px "Segoe UI", sans-serif`;
+          ctx.fillStyle = textCol;
+          ctx.fillText(valStr, px, py);
+        } else if (st === 'active' || st === 'found' || st === 'danger') {
+          // Floating value badge above the active/found node in overview mode!
+          const label = String(n.val);
+          ctx.font = '700 11px Consolas, monospace';
+          const tw = ctx.measureText(label).width;
+          const bx = px - tw / 2 - 5;
+          const by = py - r - 22;
+          ctx.fillStyle = 'rgba(17,17,17,0.88)';
+          ctx.fillRect(bx, by, tw + 10, 17);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(label, px, by + 8.5);
+        }
+      }
+    }
+  }
+
+  // -------------------- SLIDING-WINDOW STREAM CONTROLLER (LARGE MODE) --------------------
+  function startLargeStream(generator, autoPlay = true) {
+    stopPlayback();
+    syncRendererMode();
+    stream = {
+      gen: generator,
+      window: [],
+      cursor: -1,
+      totalGenerated: 0,
+      done: false
+    };
+
+    // Pull step 1 immediately
+    const hasFirst = advanceLargeStream();
+    if (!hasFirst) {
+      stream.done = true;
+      renderLargeStepUI();
+      requestCanvasRender();
+      return;
+    }
+
+    if (autoPlay && !stream.done) {
+      startPlayback();
+    }
+  }
+
+  function advanceLargeStream() {
+    if (!stream) return false;
+
+    // If cursor is behind the latest buffered step in the 10-step window, just move forward
+    if (stream.cursor < stream.window.length - 1) {
+      stream.cursor++;
+      renderLargeStepUI();
+      requestCanvasRender();
+      return true;
+    }
+
+    if (stream.done || !stream.gen) return false;
+
+    const { value, done } = stream.gen.next();
+    if (done || !value) {
+      stream.done = true;
+      renderLargeStepUI();
+      return false;
+    }
+
+    stream.totalGenerated++;
+    const stepObj = {
+      stepNum: stream.totalGenerated,
+      ...value
+    };
+
+    // SLIDING WINDOW RULE: If > 10 steps, drop the oldest step and append the new one!
+    if (stream.window.length >= LARGE_STEP_WINDOW) {
+      stream.window.shift();
+    }
+    stream.window.push(stepObj);
+    stream.cursor = stream.window.length - 1;
+
+    if (stepObj.layoutDirty) {
+      rebuildLargeLayout();
+      updateStatsBanner();
+    }
+
+    renderLargeStepUI();
+    requestCanvasRender();
+    return true;
+  }
+
+  function stepBackwardLargeStream() {
+    if (!stream || stream.cursor <= 0) return false;
+    stream.cursor--;
+    renderLargeStepUI();
+    requestCanvasRender();
+    return true;
+  }
+
+  function fastForwardLargeStream() {
+    if (!stream) return;
+    let pulled = 0;
+    let layoutChanged = false;
+    while (!stream.done && pulled < LARGE_FASTFWD_CAP) {
+      const { value, done } = stream.gen.next();
+      if (done || !value) {
+        stream.done = true;
+        break;
+      }
+      stream.totalGenerated++;
+      if (stream.window.length >= LARGE_STEP_WINDOW) {
+        stream.window.shift();
+      }
+      stream.window.push({ stepNum: stream.totalGenerated, ...value });
+      if (value.layoutDirty) layoutChanged = true;
+      pulled++;
+    }
+    if (layoutChanged) {
+      rebuildLargeLayout();
+      updateStatsBanner();
+    }
+    stream.cursor = Math.max(0, stream.window.length - 1);
+    renderLargeStepUI();
+    requestCanvasRender();
+  }
+
+  function renderLargeStepUI() {
+    const step = getActiveLargeStep();
+    if (!step) {
+      dom.stepWindowBar.classList.add('hidden');
+      dom.timelineSlider.max = 0;
+      dom.timelineSlider.value = 0;
+      dom.stepCounter.textContent = '0 / 0';
+      return;
+    }
+
+    // Update timeline slider to reflect current sliding window (max 10 steps)
+    dom.timelineSlider.max = Math.max(0, stream.window.length - 1);
+    dom.timelineSlider.value = stream.cursor;
+
+    const firstNum = stream.window[0].stepNum;
+    const lastNum = stream.window[stream.window.length - 1].stepNum;
+    const plusMark = stream.done ? '' : '+';
+    dom.stepCounter.textContent = `#${step.stepNum} [${firstNum}..${lastNum}${plusMark}]`;
+
+    // Show sliding window pill bar when there is an active multi-step or streamable session
+    if (stream.window.length > 1 || !stream.done) {
+      dom.stepWindowBar.classList.remove('hidden');
+      const chipsHtml = stream.window.map((s, idx) => {
+        const cls = idx === stream.cursor ? 'sw-chip active' : 'sw-chip';
+        return `<button class="${cls}" data-win-idx="${idx}" title="Bước #${s.stepNum}">#${s.stepNum}</button>`;
+      }).join('') + (!stream.done ? `<span class="sw-chip more-indicator">→ #${lastNum + 1}</span>` : '');
+      dom.stepWindowChips.innerHTML = chipsHtml;
+    } else {
+      dom.stepWindowBar.classList.add('hidden');
+    }
+
+    // Status text
+    dom.statusText.textContent = step.status ? (step.status[lang] || step.status.vi || '') : '';
+
+    // Pseudocode trace
+    if (step.code && step.code.length) {
+      dom.codeLines.innerHTML = step.code
+        .map((line, i) => `<span class="code-line ${i === step.activeLine ? 'active-line' : ''}">${escapeHtml(line)}</span>`)
+        .join('');
+    } else {
+      dom.codeLines.innerHTML = `<span class="code-line" style="color:#888">// ${lang === 'vi' ? 'Mã giả sẽ hiển thị khi chạy thuật toán' : 'Pseudocode appears during execution'}</span>`;
+    }
+
+    // Traversal bar
+    if (step.traversal && step.traversal.values.length) {
+      dom.traversalBar.classList.remove('hidden');
+      dom.traversalLabel.textContent = step.traversal.label + ':';
+      dom.traversalValues.innerHTML = step.traversal.values
+        .map((v) => `<span class="trav-chip">${v}</span>`)
+        .join('');
+    } else {
+      dom.traversalBar.classList.add('hidden');
+    }
+  }
+
+  // -------------------- SMALL/MEDIUM SNAPSHOT RECORDING --------------------
   function makeSnap({
     nodeStates = {},
     edgeStates = {},
@@ -422,9 +961,8 @@
     activeLine = -1,
     traversal = null
   } = {}) {
-    const depthLimit = isLargeTree() ? PREVIEW_MAX_DEPTH : Infinity;
     return {
-      tree: cloneTreeForSnapshot(root, depthLimit),
+      tree: cloneTreeFull(root),
       nodeStates: { ...nodeStates },
       edgeStates: { ...edgeStates },
       status,
@@ -438,57 +976,669 @@
 
   function loadSnapshots(list, autoPlay = true) {
     stopPlayback();
+    stream = null;
+    syncRendererMode();
     snapshots = list.length
       ? list
       : [makeSnap({ status: { vi: I18N.vi.readyStatus, en: I18N.en.readyStatus } })];
     currentStep = 0;
     dom.timelineSlider.max = Math.max(0, snapshots.length - 1);
-    updateStatsBanner();
     renderSnapshot(0);
     if (autoPlay && snapshots.length > 1) {
       startPlayback();
     }
   }
 
-  // -------------------- ALGORITHMS (FULL & LARGE-DATA SAFE) --------------------
-  function runSearch(val) {
+  // -------------------- LARGE MODE LAZY STEP GENERATORS --------------------
+  function* largeSearchGenerator(val) {
     const t0 = performance.now();
-    if (isLargeTree()) {
-      const nodeStates = {};
-      const edgeStates = {};
-      let curr = root;
-      let stepsCount = 0;
-      let foundNode = null;
-      while (curr) {
-        stepsCount++;
-        if (val === curr.val) {
-          foundNode = curr;
-          nodeStates[curr.id] = 'found';
+    const nodeStates = {};
+    const edgeStates = {};
+    let curr = root;
+    let comparisons = 0;
+
+    if (!root) {
+      yield {
+        nodeStates: {},
+        edgeStates: {},
+        code: CODE.search,
+        activeLine: 0,
+        status: { vi: `Cây rỗng, không tìm thấy ${val}.`, en: `Tree is empty, ${val} not found.` }
+      };
+      return;
+    }
+
+    while (curr) {
+      comparisons++;
+      nodeStates[curr.id] = 'active';
+      yield {
+        nodeStates: { ...nodeStates },
+        edgeStates: { ...edgeStates },
+        code: CODE.search,
+        activeLine: 1,
+        status: {
+          vi: `Bước ${comparisons}: So sánh nút ${curr.val} với ${val}.`,
+          en: `Step ${comparisons}: Comparing node ${curr.val} with ${val}.`
+        }
+      };
+
+      if (val === curr.val) {
+        nodeStates[curr.id] = 'found';
+        const ms = (performance.now() - t0).toFixed(2);
+        yield {
+          nodeStates: { ...nodeStates },
+          edgeStates: { ...edgeStates },
+          code: CODE.search,
+          activeLine: 1,
+          status: {
+            vi: `Tìm thấy ${val} sau ${comparisons} phép so sánh trên ${totalNodes.toLocaleString('vi-VN')} nút!`,
+            en: `Found ${val} in ${comparisons} comparisons across ${totalNodes.toLocaleString('en-US')} nodes!`
+          }
+        };
+        return;
+      }
+
+      nodeStates[curr.id] = 'visited';
+      if (val < curr.val) {
+        if (curr.left) edgeStates[`${curr.id}-${curr.left.id}`] = 'edge-active';
+        yield {
+          nodeStates: { ...nodeStates },
+          edgeStates: { ...edgeStates },
+          code: CODE.search,
+          activeLine: 3,
+          status: {
+            vi: `${val} < ${curr.val} → rẽ sang nhánh trái.`,
+            en: `${val} < ${curr.val} → going left.`
+          }
+        };
+        curr = curr.left;
+      } else {
+        if (curr.right) edgeStates[`${curr.id}-${curr.right.id}`] = 'edge-active';
+        yield {
+          nodeStates: { ...nodeStates },
+          edgeStates: { ...edgeStates },
+          code: CODE.search,
+          activeLine: 2,
+          status: {
+            vi: `${val} > ${curr.val} → rẽ sang nhánh phải.`,
+            en: `${val} > ${curr.val} → going right.`
+          }
+        };
+        curr = curr.right;
+      }
+    }
+
+    yield {
+      nodeStates: { ...nodeStates },
+      edgeStates: { ...edgeStates },
+      code: CODE.search,
+      activeLine: 0,
+      status: {
+        vi: `Đến nút rỗng (null). Không tìm thấy ${val} sau ${comparisons} phép so sánh.`,
+        en: `Reached null. ${val} not found after ${comparisons} comparisons.`
+      }
+    };
+  }
+
+  function* largeMinMaxGenerator(isMin) {
+    if (!root) {
+      yield {
+        nodeStates: {},
+        edgeStates: {},
+        code: CODE.minmax,
+        activeLine: 0,
+        status: { vi: 'Cây đang rỗng.', en: 'Tree is empty.' }
+      };
+      return;
+    }
+
+    const nodeStates = {};
+    const edgeStates = {};
+    let curr = root;
+    let hops = 1;
+
+    nodeStates[curr.id] = 'active';
+    yield {
+      nodeStates: { ...nodeStates },
+      edgeStates: { ...edgeStates },
+      code: CODE.minmax,
+      activeLine: 0,
+      status: {
+        vi: `Bắt đầu từ gốc ${curr.val} để tìm ${isMin ? 'Min' : 'Max'}.`,
+        en: `Start at root ${curr.val} to find ${isMin ? 'Min' : 'Max'}.`
+      }
+    };
+
+    while (isMin ? curr.left : curr.right) {
+      const next = isMin ? curr.left : curr.right;
+      nodeStates[curr.id] = 'visited';
+      edgeStates[`${curr.id}-${next.id}`] = 'edge-active';
+      curr = next;
+      hops++;
+      nodeStates[curr.id] = 'active';
+      yield {
+        nodeStates: { ...nodeStates },
+        edgeStates: { ...edgeStates },
+        code: CODE.minmax,
+        activeLine: 2,
+        status: {
+          vi: `Bước ${hops}: Đi sang nhánh ${isMin ? 'trái' : 'phải'} tới ${curr.val}.`,
+          en: `Step ${hops}: Move ${isMin ? 'left' : 'right'} to ${curr.val}.`
+        }
+      };
+    }
+
+    nodeStates[curr.id] = 'found';
+    yield {
+      nodeStates: { ...nodeStates },
+      edgeStates: { ...edgeStates },
+      code: CODE.minmax,
+      activeLine: 3,
+      status: {
+        vi: `Giá trị ${isMin ? 'nhỏ nhất (Min)' : 'lớn nhất (Max)'} là ${curr.val} (qua ${hops} nút).`,
+        en: `${isMin ? 'Minimum' : 'Maximum'} value is ${curr.val} (${hops} hops).`
+      }
+    };
+  }
+
+  function* largeSingleInsertGenerator(val) {
+    const nodeStates = {};
+    const edgeStates = {};
+
+    if (!root) {
+      root = createNode(val);
+      totalNodes = 1;
+      nodeStates[root.id] = 'found';
+      yield {
+        nodeStates: { ...nodeStates },
+        edgeStates: {},
+        code: CODE.insert,
+        activeLine: 0,
+        layoutDirty: true,
+        status: { vi: `Chèn ${val} làm nút gốc.`, en: `Inserted ${val} as root.` }
+      };
+      return;
+    }
+
+    const path = [];
+    let curr = root;
+    while (curr) {
+      path.push(curr);
+      nodeStates[curr.id] = 'active';
+      yield {
+        nodeStates: { ...nodeStates },
+        edgeStates: { ...edgeStates },
+        code: CODE.insert,
+        activeLine: val < curr.val ? 2 : val > curr.val ? 3 : 1,
+        status: {
+          vi: `Chèn ${val}: so sánh với nút ${curr.val}.`,
+          en: `Insert ${val}: comparing with node ${curr.val}.`
+        }
+      };
+
+      if (val === curr.val) {
+        nodeStates[curr.id] = 'danger';
+        yield {
+          nodeStates: { ...nodeStates },
+          edgeStates: { ...edgeStates },
+          code: CODE.insert,
+          activeLine: 1,
+          status: {
+            vi: `Giá trị ${val} đã tồn tại trong cây, bỏ qua.`,
+            en: `Value ${val} already exists, skipped.`
+          }
+        };
+        return;
+      }
+
+      nodeStates[curr.id] = 'visited';
+      if (val < curr.val) {
+        if (!curr.left) {
+          const added = createNode(val);
+          curr.left = added;
+          totalNodes++;
+          edgeStates[`${curr.id}-${added.id}`] = 'edge-found';
+          nodeStates[added.id] = 'found';
+          path.push(added);
           break;
         }
-        nodeStates[curr.id] = 'visited';
-        const next = val < curr.val ? curr.left : curr.right;
-        if (next) edgeStates[`${curr.id}-${next.id}`] = 'edge-active';
-        curr = next;
+        edgeStates[`${curr.id}-${curr.left.id}`] = 'edge-active';
+        curr = curr.left;
+      } else {
+        if (!curr.right) {
+          const added = createNode(val);
+          curr.right = added;
+          totalNodes++;
+          edgeStates[`${curr.id}-${added.id}`] = 'edge-found';
+          nodeStates[added.id] = 'found';
+          path.push(added);
+          break;
+        }
+        edgeStates[`${curr.id}-${curr.right.id}`] = 'edge-active';
+        curr = curr.right;
       }
-      const ms = (performance.now() - t0).toFixed(3);
-      loadSnapshots([
-        makeSnap({
-          nodeStates,
-          edgeStates,
-          code: CODE.search,
-          activeLine: foundNode ? 1 : 0,
-          status: foundNode
-            ? {
-                vi: `Tìm thấy ${val} sau ${stepsCount} bước so sánh (${ms} ms) trên cây ${totalNodes.toLocaleString('vi-VN')} nút!`,
-                en: `Found ${val} in ${stepsCount} comparisons (${ms} ms) across ${totalNodes.toLocaleString('en-US')} nodes!`
-              }
-            : {
-                vi: `Không tìm thấy ${val} sau ${stepsCount} bước so sánh (${ms} ms) trên cây ${totalNodes.toLocaleString('vi-VN')} nút.`,
-                en: `${val} not found after ${stepsCount} comparisons (${ms} ms) across ${totalNodes.toLocaleString('en-US')} nodes.`
-              }
-        })
-      ], false);
+    }
+
+    for (let i = path.length - 1; i >= 0; i--) {
+      updateHeight(path[i]);
+    }
+
+    yield {
+      nodeStates: { ...nodeStates },
+      edgeStates: { ...edgeStates },
+      code: CODE.insert,
+      activeLine: 0,
+      layoutDirty: true,
+      status: {
+        vi: `Đã chèn nút mới ${val} (tổng ${totalNodes.toLocaleString('vi-VN')} nút).`,
+        en: `Inserted new leaf node ${val} (total ${totalNodes.toLocaleString('en-US')}).`
+      }
+    };
+
+    if (mode === 'avl') {
+      yield* largeRebalanceGenerator(path, CODE.insert, 4, 5);
+    }
+  }
+
+  function* largeRebalanceGenerator(path, codeArr, checkLine, rotLine) {
+    for (let i = path.length - 1; i >= 0; i--) {
+      const node = path[i];
+      updateHeight(node);
+      const bf = getBF(node);
+
+      if (Math.abs(bf) > 1) {
+        const parent = i > 0 ? path[i - 1] : null;
+        const isLeftChild = parent ? parent.left === node : false;
+
+        let rotType = '';
+        if (bf > 1 && getBF(node.left) >= 0) rotType = 'LL';
+        else if (bf > 1 && getBF(node.left) < 0) rotType = 'LR';
+        else if (bf < -1 && getBF(node.right) <= 0) rotType = 'RR';
+        else rotType = 'RL';
+
+        yield {
+          nodeStates: { [node.id]: 'danger' },
+          edgeStates: {},
+          code: codeArr,
+          activeLine: checkLine,
+          status: {
+            vi: `Nút ${node.val} mất cân bằng (bf = ${bf > 0 ? '+' + bf : bf}). Thực hiện xoay ${rotType}!`,
+            en: `Node ${node.val} imbalanced (bf = ${bf > 0 ? '+' + bf : bf}). Performing ${rotType} rotation!`
+          }
+        };
+
+        let newSub;
+        if (rotType === 'LL') {
+          newSub = rotateRight(node);
+          attachSubtree(parent, isLeftChild, newSub);
+        } else if (rotType === 'RR') {
+          newSub = rotateLeft(node);
+          attachSubtree(parent, isLeftChild, newSub);
+        } else if (rotType === 'LR') {
+          node.left = rotateLeft(node.left);
+          newSub = rotateRight(node);
+          attachSubtree(parent, isLeftChild, newSub);
+        } else {
+          node.right = rotateRight(node.right);
+          newSub = rotateLeft(node);
+          attachSubtree(parent, isLeftChild, newSub);
+        }
+
+        path[i] = newSub;
+        yield {
+          nodeStates: { [newSub.id]: 'found' },
+          edgeStates: {},
+          code: codeArr,
+          activeLine: rotLine,
+          layoutDirty: true,
+          status: {
+            vi: `Hoàn tất xoay ${rotType} tại ${node.val}. Gốc nhánh mới là ${newSub.val}.`,
+            en: `Completed ${rotType} rotation at ${node.val}. New subtree root: ${newSub.val}.`
+          }
+        };
+      }
+    }
+  }
+
+  function* largeRemoveGenerator(val) {
+    if (!root) {
+      yield {
+        nodeStates: {},
+        edgeStates: {},
+        code: CODE.remove,
+        activeLine: 0,
+        status: { vi: `Cây rỗng, không thể xóa ${val}.`, en: `Tree is empty, cannot remove ${val}.` }
+      };
+      return;
+    }
+
+    const nodeStates = {};
+    const edgeStates = {};
+    const path = [];
+    let curr = root;
+
+    while (curr && curr.val !== val) {
+      path.push(curr);
+      nodeStates[curr.id] = 'active';
+      yield {
+        nodeStates: { ...nodeStates },
+        edgeStates: { ...edgeStates },
+        code: CODE.remove,
+        activeLine: 0,
+        status: {
+          vi: `Tìm nút ${val} để xóa: so sánh với ${curr.val}.`,
+          en: `Searching ${val} to remove: comparing with ${curr.val}.`
+        }
+      };
+      nodeStates[curr.id] = 'visited';
+      if (val < curr.val) {
+        if (curr.left) edgeStates[`${curr.id}-${curr.left.id}`] = 'edge-active';
+        curr = curr.left;
+      } else {
+        if (curr.right) edgeStates[`${curr.id}-${curr.right.id}`] = 'edge-active';
+        curr = curr.right;
+      }
+    }
+
+    if (!curr) {
+      yield {
+        nodeStates: { ...nodeStates },
+        edgeStates: { ...edgeStates },
+        code: CODE.remove,
+        activeLine: 0,
+        status: { vi: `Không tìm thấy ${val} trong cây để xóa.`, en: `Value ${val} not found in the tree.` }
+      };
+      return;
+    }
+
+    nodeStates[curr.id] = 'danger';
+    yield {
+      nodeStates: { ...nodeStates },
+      edgeStates: { ...edgeStates },
+      code: CODE.remove,
+      activeLine: 0,
+      status: { vi: `Tìm thấy nút ${val} cần xóa.`, en: `Found node ${val} to remove.` }
+    };
+
+    const parent = path.length ? path[path.length - 1] : null;
+    const isLeft = parent ? parent.left === curr : false;
+
+    if (!curr.left && !curr.right) {
+      attachSubtree(parent, isLeft, null);
+      totalNodes--;
+      yield {
+        nodeStates: {},
+        edgeStates: {},
+        code: CODE.remove,
+        activeLine: 1,
+        layoutDirty: true,
+        status: {
+          vi: `Nút ${val} là lá, đã xóa trực tiếp (còn ${totalNodes.toLocaleString('vi-VN')} nút).`,
+          en: `Node ${val} is a leaf, removed directly (${totalNodes.toLocaleString('en-US')} remaining).`
+        }
+      };
+    } else if (!curr.left || !curr.right) {
+      const child = curr.left || curr.right;
+      attachSubtree(parent, isLeft, child);
+      totalNodes--;
+      yield {
+        nodeStates: { [child.id]: 'found' },
+        edgeStates: {},
+        code: CODE.remove,
+        activeLine: 2,
+        layoutDirty: true,
+        status: {
+          vi: `Nút ${val} có 1 con (${child.val}), đã nối thẳng cha tới con.`,
+          en: `Node ${val} has 1 child (${child.val}), bypassed directly.`
+        }
+      };
+    } else {
+      path.push(curr);
+      let succParent = curr;
+      let succ = curr.right;
+      while (succ.left) {
+        path.push(succ);
+        succParent = succ;
+        succ = succ.left;
+      }
+      yield {
+        nodeStates: { [curr.id]: 'danger', [succ.id]: 'found' },
+        edgeStates: {},
+        code: CODE.remove,
+        activeLine: 3,
+        status: {
+          vi: `Nút ${val} có 2 con. Nút hậu nhiệm (Inorder Successor) là ${succ.val}.`,
+          en: `Node ${val} has 2 children. Inorder Successor is ${succ.val}.`
+        }
+      };
+
+      curr.val = succ.val;
+      if (succParent === curr) curr.right = succ.right;
+      else succParent.left = succ.right;
+      totalNodes--;
+
+      yield {
+        nodeStates: { [curr.id]: 'found' },
+        edgeStates: {},
+        code: CODE.remove,
+        activeLine: 3,
+        layoutDirty: true,
+        status: {
+          vi: `Đã thay thế bằng ${curr.val} và xóa nút hậu nhiệm cũ (còn ${totalNodes.toLocaleString('vi-VN')} nút).`,
+          en: `Replaced with ${curr.val} and removed old successor (${totalNodes.toLocaleString('en-US')} remaining).`
+        }
+      };
+    }
+
+    for (let i = path.length - 1; i >= 0; i--) {
+      updateHeight(path[i]);
+    }
+    if (mode === 'avl' && path.length) {
+      yield* largeRebalanceGenerator(path, CODE.remove, 4, 4);
+    }
+  }
+
+  function* largePredSuccGenerator(val, isPred) {
+    const codeArr = isPred ? CODE.pred : CODE.succ;
+    if (!root) {
+      yield {
+        nodeStates: {},
+        edgeStates: {},
+        code: codeArr,
+        activeLine: 0,
+        status: { vi: 'Cây đang rỗng.', en: 'Tree is empty.' }
+      };
+      return;
+    }
+
+    const nodeStates = {};
+    const edgeStates = {};
+    let curr = root;
+    let best = null;
+
+    while (curr) {
+      nodeStates[curr.id] = 'active';
+      yield {
+        nodeStates: { ...nodeStates },
+        edgeStates: { ...edgeStates },
+        code: codeArr,
+        activeLine: 1,
+        status: {
+          vi: `Xét nút ${curr.val} (ứng viên hiện tại: ${best ? best.val : 'null'}).`,
+          en: `Checking node ${curr.val} (current candidate: ${best ? best.val : 'null'}).`
+        }
+      };
+
+      if (isPred) {
+        if (val > curr.val) {
+          if (best) nodeStates[best.id] = 'visited';
+          best = curr;
+          nodeStates[best.id] = 'found';
+          if (curr.right) edgeStates[`${curr.id}-${curr.right.id}`] = 'edge-active';
+          yield {
+            nodeStates: { ...nodeStates },
+            edgeStates: { ...edgeStates },
+            code: codeArr,
+            activeLine: 2,
+            status: {
+              vi: `${curr.val} < ${val}, cập nhật tiền nhiệm = ${curr.val} và rẽ phải.`,
+              en: `${curr.val} < ${val}, update predecessor = ${curr.val} and go right.`
+            }
+          };
+          curr = curr.right;
+        } else {
+          nodeStates[curr.id] = 'visited';
+          if (curr.left) edgeStates[`${curr.id}-${curr.left.id}`] = 'edge-active';
+          curr = curr.left;
+        }
+      } else {
+        if (val < curr.val) {
+          if (best) nodeStates[best.id] = 'visited';
+          best = curr;
+          nodeStates[best.id] = 'found';
+          if (curr.left) edgeStates[`${curr.id}-${curr.left.id}`] = 'edge-active';
+          yield {
+            nodeStates: { ...nodeStates },
+            edgeStates: { ...edgeStates },
+            code: codeArr,
+            activeLine: 2,
+            status: {
+              vi: `${curr.val} > ${val}, cập nhật hậu nhiệm = ${curr.val} và rẽ trái.`,
+              en: `${curr.val} > ${val}, update successor = ${curr.val} and go left.`
+            }
+          };
+          curr = curr.left;
+        } else {
+          nodeStates[curr.id] = 'visited';
+          if (curr.right) edgeStates[`${curr.id}-${curr.right.id}`] = 'edge-active';
+          curr = curr.right;
+        }
+      }
+    }
+
+    yield {
+      nodeStates: { ...nodeStates },
+      edgeStates: { ...edgeStates },
+      code: codeArr,
+      activeLine: 4,
+      status: best
+        ? {
+            vi: `${isPred ? 'Tiền nhiệm' : 'Hậu nhiệm'} của ${val} là ${best.val}.`,
+            en: `${isPred ? 'Predecessor' : 'Successor'} of ${val} is ${best.val}.`
+          }
+        : {
+            vi: `Không tồn tại ${isPred ? 'tiền nhiệm' : 'hậu nhiệm'} của ${val}.`,
+            en: `No ${isPred ? 'predecessor' : 'successor'} exists for ${val}.`
+          }
+    };
+  }
+
+  function* largeTraverseGenerator(type) {
+    const labels = {
+      inorder: 'Inorder (LNR)',
+      preorder: 'Preorder (NLR)',
+      postorder: 'Postorder (LRN)',
+      levelorder: 'Level-order (BFS)'
+    };
+    const label = labels[type];
+    const codeArr = CODE[type];
+    const visitLine = type === 'preorder' ? 2 : type === 'postorder' ? 4 : 3;
+
+    if (!root) {
+      yield {
+        nodeStates: {},
+        edgeStates: {},
+        code: codeArr,
+        activeLine: 0,
+        status: { vi: 'Cây rỗng, không có nút để duyệt.', en: 'Tree is empty, nothing to traverse.' }
+      };
+      return;
+    }
+
+    // Keep only recent node highlights matching the 10-step sliding window!
+    const recentIds = [];
+    const recentVals = [];
+    let count = 0;
+
+    function buildStep(node) {
+      count++;
+      recentIds.push(node.id);
+      if (recentIds.length > LARGE_STEP_WINDOW) recentIds.shift();
+
+      recentVals.push(node.val);
+      if (recentVals.length > TRAVERSAL_CHIP_LIMIT) recentVals.shift();
+
+      const nodeStates = {};
+      for (let i = 0; i < recentIds.length - 1; i++) {
+        nodeStates[recentIds[i]] = 'visited';
+      }
+      nodeStates[node.id] = 'active';
+
+      const displayVals = count > TRAVERSAL_CHIP_LIMIT ? ['...', ...recentVals] : [...recentVals];
+      return {
+        nodeStates,
+        edgeStates: {},
+        code: codeArr,
+        activeLine: visitLine,
+        traversal: { label: `${label} (#${count}/${totalNodes.toLocaleString('vi-VN')})`, values: displayVals },
+        status: {
+          vi: `Duyệt ${label} — Bước #${count}: Thăm nút ${node.val} (cửa sổ trượt 10 bước).`,
+          en: `${label} — Step #${count}: Visiting node ${node.val} (10-step sliding window).`
+        }
+      };
+    }
+
+    if (type === 'inorder') {
+      const st = [];
+      let c = root;
+      while (c || st.length) {
+        while (c) { st.push(c); c = c.left; }
+        c = st.pop();
+        yield buildStep(c);
+        c = c.right;
+      }
+    } else if (type === 'preorder') {
+      const st = [root];
+      while (st.length) {
+        const n = st.pop();
+        yield buildStep(n);
+        if (n.right) st.push(n.right);
+        if (n.left) st.push(n.left);
+      }
+    } else if (type === 'postorder') {
+      const st = [];
+      let c = root;
+      let lastVisited = null;
+      while (c || st.length) {
+        if (c) {
+          st.push(c);
+          c = c.left;
+        } else {
+          const peek = st[st.length - 1];
+          if (peek.right && lastVisited !== peek.right) {
+            c = peek.right;
+          } else {
+            yield buildStep(peek);
+            lastVisited = st.pop();
+          }
+        }
+      }
+    } else {
+      const q = [root];
+      let head = 0;
+      while (head < q.length) {
+        const n = q[head++];
+        yield buildStep(n);
+        if (n.left) q.push(n.left);
+        if (n.right) q.push(n.right);
+      }
+    }
+  }
+
+  // -------------------- ALGORITHMS DISPATCHER (SMALL SVG & LARGE SLIDING-WINDOW) --------------------
+  function runSearch(val) {
+    if (isLargeTree()) {
+      startLargeStream(largeSearchGenerator(val), true);
       return;
     }
 
@@ -580,39 +1730,16 @@
   }
 
   function runMinMax(isMin) {
+    if (isLargeTree()) {
+      startLargeStream(largeMinMaxGenerator(isMin), true);
+      return;
+    }
+
     if (!root) {
       loadSnapshots([makeSnap({
         code: CODE.minmax,
         activeLine: 0,
         status: { vi: 'Cây đang rỗng.', en: 'Tree is empty.' }
-      })], false);
-      return;
-    }
-
-    if (isLargeTree()) {
-      const t0 = performance.now();
-      const nodeStates = {};
-      const edgeStates = {};
-      let curr = root;
-      let hops = 1;
-      while (isMin ? curr.left : curr.right) {
-        const next = isMin ? curr.left : curr.right;
-        nodeStates[curr.id] = 'visited';
-        edgeStates[`${curr.id}-${next.id}`] = 'edge-active';
-        curr = next;
-        hops++;
-      }
-      nodeStates[curr.id] = 'found';
-      const ms = (performance.now() - t0).toFixed(3);
-      loadSnapshots([makeSnap({
-        nodeStates,
-        edgeStates,
-        code: CODE.minmax,
-        activeLine: 3,
-        status: {
-          vi: `${isMin ? 'Min' : 'Max'} = ${curr.val} (đi qua ${hops} nút, mất ${ms} ms).`,
-          en: `${isMin ? 'Min' : 'Max'} = ${curr.val} (${hops} hops, ${ms} ms).`
-        }
       })], false);
       return;
     }
@@ -667,21 +1794,66 @@
   }
 
   function runInsertValues(values) {
-    if (isLargeTree() || values.length > 20) {
+    if (isLargeTree()) {
+      if (values.length === 1) {
+        startLargeStream(largeSingleInsertGenerator(values[0]), true);
+        return;
+      }
+      // Batch insert in large mode
       const t0 = performance.now();
       let inserted = 0;
       for (let i = 0; i < values.length; i++) {
         if (silentInsertIterative(values[i])) inserted++;
       }
       const ms = (performance.now() - t0).toFixed(2);
-      loadSnapshots([makeSnap({
-        code: CODE.insert,
-        activeLine: 0,
-        status: {
-          vi: `Đã chèn nhanh ${inserted.toLocaleString('vi-VN')} nút mới (tổng ${totalNodes.toLocaleString('vi-VN')} nút, ${ms} ms).`,
-          en: `Fast-inserted ${inserted.toLocaleString('en-US')} new nodes (total ${totalNodes.toLocaleString('en-US')}, ${ms} ms).`
-        }
-      })], false);
+      rebuildLargeLayout();
+      startLargeStream((function* () {
+        yield {
+          nodeStates: {},
+          edgeStates: {},
+          code: CODE.insert,
+          activeLine: 0,
+          status: {
+            vi: `Đã chèn nhanh ${inserted.toLocaleString('vi-VN')} nút mới (tổng ${totalNodes.toLocaleString('vi-VN')} nút, ${ms} ms).`,
+            en: `Fast-inserted ${inserted.toLocaleString('en-US')} new nodes (total ${totalNodes.toLocaleString('en-US')}, ${ms} ms).`
+          }
+        };
+      })(), false);
+      return;
+    }
+
+    if (values.length > 20) {
+      const t0 = performance.now();
+      let inserted = 0;
+      for (let i = 0; i < values.length; i++) {
+        if (silentInsertIterative(values[i])) inserted++;
+      }
+      const ms = (performance.now() - t0).toFixed(2);
+      if (isLargeTree()) {
+        rebuildLargeLayout();
+        resetView();
+        startLargeStream((function* () {
+          yield {
+            nodeStates: {},
+            edgeStates: {},
+            code: CODE.insert,
+            activeLine: 0,
+            status: {
+              vi: `Đã chèn nhanh ${inserted.toLocaleString('vi-VN')} nút (tổng ${totalNodes.toLocaleString('vi-VN')} nút, ${ms} ms).`,
+              en: `Fast-inserted ${inserted.toLocaleString('en-US')} nodes (total ${totalNodes.toLocaleString('en-US')}, ${ms} ms).`
+            }
+          };
+        })(), false);
+      } else {
+        loadSnapshots([makeSnap({
+          code: CODE.insert,
+          activeLine: 0,
+          status: {
+            vi: `Đã chèn nhanh ${inserted} nút mới (tổng ${totalNodes} nút, ${ms} ms).`,
+            en: `Fast-inserted ${inserted} new nodes (total ${totalNodes}, ${ms} ms).`
+          }
+        })], false);
+      }
       return;
     }
 
@@ -908,6 +2080,11 @@
   }
 
   function runRemove(val) {
+    if (isLargeTree()) {
+      startLargeStream(largeRemoveGenerator(val), true);
+      return;
+    }
+
     if (!root) {
       loadSnapshots([makeSnap({
         code: CODE.remove,
@@ -917,9 +2094,7 @@
       return;
     }
 
-    const large = isLargeTree();
-    const t0 = performance.now();
-    const steps = large ? null : [];
+    const steps = [];
     const nodeStates = {};
     const edgeStates = {};
 
@@ -927,63 +2102,53 @@
     let curr = root;
     while (curr && curr.val !== val) {
       path.push(curr);
-      if (steps) {
-        nodeStates[curr.id] = 'active';
-        steps.push(makeSnap({
-          nodeStates,
-          edgeStates,
-          code: CODE.remove,
-          activeLine: 0,
-          status: {
-            vi: `Tìm nút ${val}: so sánh với ${curr.val}.`,
-            en: `Searching for ${val}: comparing with ${curr.val}.`
-          }
-        }));
-        nodeStates[curr.id] = 'visited';
-      }
-      if (val < curr.val) {
-        if (steps && curr.left) edgeStates[`${curr.id}-${curr.left.id}`] = 'edge-active';
-        curr = curr.left;
-      } else {
-        if (steps && curr.right) edgeStates[`${curr.id}-${curr.right.id}`] = 'edge-active';
-        curr = curr.right;
-      }
-    }
-
-    if (!curr) {
-      const ms = (performance.now() - t0).toFixed(3);
-      const snap = makeSnap({
-        nodeStates,
-        edgeStates,
-        code: CODE.remove,
-        activeLine: 0,
-        status: {
-          vi: `Không tìm thấy giá trị ${val} để xóa${large ? ` (${ms} ms)` : ''}.`,
-          en: `Value ${val} not found in the tree${large ? ` (${ms} ms)` : ''}.`
-        }
-      });
-      if (steps) {
-        steps.push(snap);
-        loadSnapshots(steps);
-      } else {
-        loadSnapshots([snap], false);
-      }
-      return;
-    }
-
-    if (steps) {
-      nodeStates[curr.id] = 'danger';
+      nodeStates[curr.id] = 'active';
       steps.push(makeSnap({
         nodeStates,
         edgeStates,
         code: CODE.remove,
         activeLine: 0,
         status: {
-          vi: `Tìm thấy nút ${val} cần xóa.`,
-          en: `Found node ${val} to remove.`
+          vi: `Tìm nút ${val}: so sánh với ${curr.val}.`,
+          en: `Searching for ${val}: comparing with ${curr.val}.`
         }
       }));
+      nodeStates[curr.id] = 'visited';
+      if (val < curr.val) {
+        if (curr.left) edgeStates[`${curr.id}-${curr.left.id}`] = 'edge-active';
+        curr = curr.left;
+      } else {
+        if (curr.right) edgeStates[`${curr.id}-${curr.right.id}`] = 'edge-active';
+        curr = curr.right;
+      }
     }
+
+    if (!curr) {
+      steps.push(makeSnap({
+        nodeStates,
+        edgeStates,
+        code: CODE.remove,
+        activeLine: 0,
+        status: {
+          vi: `Không tìm thấy giá trị ${val} để xóa.`,
+          en: `Value ${val} not found in the tree.`
+        }
+      }));
+      loadSnapshots(steps);
+      return;
+    }
+
+    nodeStates[curr.id] = 'danger';
+    steps.push(makeSnap({
+      nodeStates,
+      edgeStates,
+      code: CODE.remove,
+      activeLine: 0,
+      status: {
+        vi: `Tìm thấy nút ${val} cần xóa.`,
+        en: `Found node ${val} to remove.`
+      }
+    }));
 
     const parent = path.length ? path[path.length - 1] : null;
     const isLeft = parent ? parent.left === curr : false;
@@ -991,31 +2156,27 @@
     if (!curr.left && !curr.right) {
       attachSubtree(parent, isLeft, null);
       totalNodes--;
-      if (steps) {
-        steps.push(makeSnap({
-          code: CODE.remove,
-          activeLine: 1,
-          status: {
-            vi: `Nút ${val} là nút lá, xóa trực tiếp khỏi cây.`,
-            en: `Node ${val} is a leaf, removed directly.`
-          }
-        }));
-      }
+      steps.push(makeSnap({
+        code: CODE.remove,
+        activeLine: 1,
+        status: {
+          vi: `Nút ${val} là nút lá, xóa trực tiếp khỏi cây.`,
+          en: `Node ${val} is a leaf, removed directly.`
+        }
+      }));
     } else if (!curr.left || !curr.right) {
       const child = curr.left || curr.right;
       attachSubtree(parent, isLeft, child);
       totalNodes--;
-      if (steps) {
-        steps.push(makeSnap({
-          nodeStates: { [child.id]: 'found' },
-          code: CODE.remove,
-          activeLine: 2,
-          status: {
-            vi: `Nút ${val} có 1 con (${child.val}), nối thẳng cha tới nút con này.`,
-            en: `Node ${val} has 1 child (${child.val}), bypassing directly to child.`
-          }
-        }));
-      }
+      steps.push(makeSnap({
+        nodeStates: { [child.id]: 'found' },
+        code: CODE.remove,
+        activeLine: 2,
+        status: {
+          vi: `Nút ${val} có 1 con (${child.val}), nối thẳng cha tới nút con này.`,
+          en: `Node ${val} has 1 child (${child.val}), bypassing directly to child.`
+        }
+      }));
     } else {
       path.push(curr);
       let succParent = curr;
@@ -1025,34 +2186,30 @@
         succParent = succ;
         succ = succ.left;
       }
-      if (steps) {
-        steps.push(makeSnap({
-          nodeStates: { [curr.id]: 'danger', [succ.id]: 'found' },
-          code: CODE.remove,
-          activeLine: 3,
-          status: {
-            vi: `Nút ${val} có 2 con. Nút hậu nhiệm (Inorder Successor) là ${succ.val}.`,
-            en: `Node ${val} has 2 children. Inorder Successor is ${succ.val}.`
-          }
-        }));
-      }
+      steps.push(makeSnap({
+        nodeStates: { [curr.id]: 'danger', [succ.id]: 'found' },
+        code: CODE.remove,
+        activeLine: 3,
+        status: {
+          vi: `Nút ${val} có 2 con. Nút hậu nhiệm (Inorder Successor) là ${succ.val}.`,
+          en: `Node ${val} has 2 children. Inorder Successor is ${succ.val}.`
+        }
+      }));
 
       curr.val = succ.val;
       if (succParent === curr) curr.right = succ.right;
       else succParent.left = succ.right;
       totalNodes--;
 
-      if (steps) {
-        steps.push(makeSnap({
-          nodeStates: { [curr.id]: 'found' },
-          code: CODE.remove,
-          activeLine: 3,
-          status: {
-            vi: `Thay thế giá trị bằng ${curr.val} và xóa nút hậu nhiệm cũ.`,
-            en: `Replaced value with ${curr.val} and removed the old successor node.`
-          }
-        }));
-      }
+      steps.push(makeSnap({
+        nodeStates: { [curr.id]: 'found' },
+        code: CODE.remove,
+        activeLine: 3,
+        status: {
+          vi: `Thay thế giá trị bằng ${curr.val} và xóa nút hậu nhiệm cũ.`,
+          en: `Replaced value with ${curr.val} and removed the old successor node.`
+        }
+      }));
     }
 
     for (let i = path.length - 1; i >= 0; i--) {
@@ -1062,22 +2219,15 @@
       rebalancePath(path, steps, CODE.remove, 4, 4);
     }
 
-    if (large) {
-      const ms = (performance.now() - t0).toFixed(3);
-      loadSnapshots([makeSnap({
-        code: CODE.remove,
-        activeLine: 4,
-        status: {
-          vi: `Đã xóa nút ${val} khỏi cây (${ms} ms). Còn lại ${totalNodes.toLocaleString('vi-VN')} nút.`,
-          en: `Removed node ${val} (${ms} ms). ${totalNodes.toLocaleString('en-US')} nodes remaining.`
-        }
-      })], false);
-    } else {
-      loadSnapshots(steps);
-    }
+    loadSnapshots(steps);
   }
 
   function runPredSucc(val, isPred) {
+    if (isLargeTree()) {
+      startLargeStream(largePredSuccGenerator(val, isPred), true);
+      return;
+    }
+
     const codeArr = isPred ? CODE.pred : CODE.succ;
 
     if (!root) {
@@ -1085,47 +2235,6 @@
         code: codeArr,
         activeLine: 0,
         status: { vi: 'Cây đang rỗng.', en: 'Tree is empty.' }
-      })], false);
-      return;
-    }
-
-    if (isLargeTree()) {
-      const t0 = performance.now();
-      const nodeStates = {};
-      let curr = root;
-      let best = null;
-      while (curr) {
-        if (isPred) {
-          if (val > curr.val) {
-            best = curr;
-            curr = curr.right;
-          } else {
-            curr = curr.left;
-          }
-        } else {
-          if (val < curr.val) {
-            best = curr;
-            curr = curr.left;
-          } else {
-            curr = curr.right;
-          }
-        }
-      }
-      if (best) nodeStates[best.id] = 'found';
-      const ms = (performance.now() - t0).toFixed(3);
-      loadSnapshots([makeSnap({
-        nodeStates,
-        code: codeArr,
-        activeLine: 4,
-        status: best
-          ? {
-              vi: `${isPred ? 'Tiền nhiệm' : 'Hậu nhiệm'} của ${val} là ${best.val} (${ms} ms).`,
-              en: `${isPred ? 'Predecessor' : 'Successor'} of ${val} is ${best.val} (${ms} ms).`
-            }
-          : {
-              vi: `Không tồn tại ${isPred ? 'tiền nhiệm' : 'hậu nhiệm'} của ${val} (${ms} ms).`,
-              en: `No ${isPred ? 'predecessor' : 'successor'} exists for ${val} (${ms} ms).`
-            }
       })], false);
       return;
     }
@@ -1234,6 +2343,11 @@
   }
 
   function runTraverse(type) {
+    if (isLargeTree()) {
+      startLargeStream(largeTraverseGenerator(type), true);
+      return;
+    }
+
     const labels = {
       inorder: 'Inorder (LNR)',
       preorder: 'Preorder (NLR)',
@@ -1248,69 +2362,6 @@
         code: codeArr,
         activeLine: 0,
         status: { vi: 'Cây rỗng, không có nút để duyệt.', en: 'Tree is empty, nothing to traverse.' }
-      })], false);
-      return;
-    }
-
-    // Iterative preview traversal for Large Mode (prevents stack overflow & DOM freeze)
-    if (isLargeTree()) {
-      const t0 = performance.now();
-      const preview = [];
-      if (type === 'inorder') {
-        const st = [];
-        let c = root;
-        while ((c || st.length) && preview.length < TRAVERSAL_PREVIEW_LIMIT) {
-          while (c) { st.push(c); c = c.left; }
-          c = st.pop();
-          preview.push(c.val);
-          c = c.right;
-        }
-      } else if (type === 'preorder') {
-        const st = [root];
-        while (st.length && preview.length < TRAVERSAL_PREVIEW_LIMIT) {
-          const n = st.pop();
-          preview.push(n.val);
-          if (n.right) st.push(n.right);
-          if (n.left) st.push(n.left);
-        }
-      } else if (type === 'postorder') {
-        const st = [];
-        let c = root;
-        let lastVisited = null;
-        while ((c || st.length) && preview.length < TRAVERSAL_PREVIEW_LIMIT) {
-          if (c) {
-            st.push(c);
-            c = c.left;
-          } else {
-            const peek = st[st.length - 1];
-            if (peek.right && lastVisited !== peek.right) {
-              c = peek.right;
-            } else {
-              preview.push(peek.val);
-              lastVisited = st.pop();
-            }
-          }
-        }
-      } else {
-        const q = [root];
-        let head = 0;
-        while (head < q.length && preview.length < TRAVERSAL_PREVIEW_LIMIT) {
-          const n = q[head++];
-          preview.push(n.val);
-          if (n.left) q.push(n.left);
-          if (n.right) q.push(n.right);
-        }
-      }
-      preview.push('...');
-      const ms = (performance.now() - t0).toFixed(2);
-      loadSnapshots([makeSnap({
-        code: codeArr,
-        activeLine: -1,
-        traversal: { label: `${label} (${TRAVERSAL_PREVIEW_LIMIT} đầu)`, values: preview },
-        status: {
-          vi: `Duyệt ${label} (trích ${TRAVERSAL_PREVIEW_LIMIT} phần tử đầu trên ${totalNodes.toLocaleString('vi-VN')} nút, ${ms} ms).`,
-          en: `${label} preview (first ${TRAVERSAL_PREVIEW_LIMIT} of ${totalNodes.toLocaleString('en-US')} nodes, ${ms} ms).`
-        }
       })], false);
       return;
     }
@@ -1379,7 +2430,7 @@
     loadSnapshots(steps);
   }
 
-  // -------------------- LAYOUT ENGINE (NON-OVERLAPPING) --------------------
+  // -------------------- SVG LAYOUT & RENDERER (SMALL/MEDIUM TREES) --------------------
   function computeLayout(treeRoot) {
     const positions = new Map();
     if (!treeRoot) return positions;
@@ -1405,7 +2456,6 @@
     return positions;
   }
 
-  // -------------------- SVG RENDERER (SMOOTH TRANSITIONS) --------------------
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   function renderSnapshot(idx) {
@@ -1519,7 +2569,6 @@
 
       const valEl = g.querySelector('.node-val');
       valEl.textContent = valStr;
-      // Auto-fit font size for large numbers (e.g., 1000000)
       if (valStr.length >= 7) valEl.style.fontSize = '9px';
       else if (valStr.length >= 5) valEl.style.fontSize = '11px';
       else valEl.style.fontSize = '13px';
@@ -1552,6 +2601,19 @@
   }
 
   function startPlayback() {
+    if (isLargeTree()) {
+      if (!stream) return;
+      if (stream.done && stream.cursor >= stream.window.length - 1) {
+        stream.cursor = 0;
+        renderLargeStepUI();
+        requestCanvasRender();
+      }
+      isPlaying = true;
+      updatePlayIcon();
+      scheduleNext();
+      return;
+    }
+
     if (snapshots.length <= 1) return;
     if (currentStep >= snapshots.length - 1) {
       currentStep = 0;
@@ -1565,13 +2627,21 @@
   function scheduleNext() {
     clearTimeout(playTimer);
     if (!isPlaying) return;
-    const delay = Math.max(140, Math.round(750 / speed));
+    const delay = Math.max(120, Math.round(750 / speed));
     playTimer = setTimeout(() => {
-      if (currentStep < snapshots.length - 1) {
-        renderSnapshot(currentStep + 1);
-        scheduleNext();
+      if (isLargeTree()) {
+        if (advanceLargeStream()) {
+          scheduleNext();
+        } else {
+          stopPlayback();
+        }
       } else {
-        stopPlayback();
+        if (currentStep < snapshots.length - 1) {
+          renderSnapshot(currentStep + 1);
+          scheduleNext();
+        } else {
+          stopPlayback();
+        }
       }
     }, delay);
   }
@@ -1582,60 +2652,158 @@
     updatePlayIcon();
   }
 
-  // -------------------- PAN & ZOOM --------------------
+  // -------------------- PAN & ZOOM (BOTH SVG & FULL-TREE CANVAS) --------------------
+  function updateZoomBadge() {
+    if (isLargeTree()) {
+      const pct = view.scale * 100;
+      dom.zoomIndicator.textContent = pct < 1 ? `${pct.toFixed(3)}%` : `${Math.round(pct)}%`;
+    } else {
+      dom.zoomIndicator.textContent = `${Math.round(view.scale * 100)}%`;
+    }
+  }
+
   function applyViewport() {
-    dom.viewport.setAttribute('transform', `translate(${view.x}, ${view.y}) scale(${view.scale})`);
-    dom.zoomIndicator.textContent = `${Math.round(view.scale * 100)}%`;
+    if (isLargeTree()) {
+      requestCanvasRender();
+    } else {
+      dom.viewport.setAttribute('transform', `translate(${view.x}, ${view.y}) scale(${view.scale})`);
+    }
+    updateZoomBadge();
   }
 
   function resetView() {
+    if (isLargeTree()) {
+      const rect = dom.canvas.getBoundingClientRect();
+      const w = Math.max(300, rect.width);
+      const h = Math.max(200, rect.height);
+      const treeW = Math.max(1, largeLayout.maxX - largeLayout.minX);
+      const treeH = Math.max(1, largeLayout.maxY);
+
+      view.fitScaleX = Math.min(1, (w * 0.92) / treeW);
+      view.fitScaleY = Math.min(1, (h * 0.68) / treeH);
+      view.scale = view.fitScaleX;
+
+      const centerWorldX = (largeLayout.minX + largeLayout.maxX) * 0.5;
+      view.x = w * 0.5 - centerWorldX * view.scale;
+      view.y = 105;
+      applyViewport();
+      return;
+    }
+
     const rect = dom.svg.getBoundingClientRect();
     view.x = rect.width / 2;
-    view.y = isLargeTree() ? 95 : 75;
+    view.y = 75;
     view.scale = 1;
     applyViewport();
   }
 
-  function initPanZoom() {
-    dom.svg.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.tree-node')) return;
+  function bindPanZoomSurface(el, isCanvas) {
+    el.addEventListener('pointerdown', (e) => {
+      if (!isCanvas && e.target.closest('.tree-node')) return;
       view.dragging = true;
       view.startX = e.clientX;
       view.startY = e.clientY;
       view.origX = view.x;
       view.origY = view.y;
-      dom.svg.classList.add('dragging');
-      dom.svg.setPointerCapture(e.pointerId);
+      el.classList.add('dragging');
+      el.setPointerCapture(e.pointerId);
     });
 
-    dom.svg.addEventListener('pointermove', (e) => {
+    el.addEventListener('pointermove', (e) => {
       if (!view.dragging) return;
       view.x = view.origX + (e.clientX - view.startX);
       view.y = view.origY + (e.clientY - view.startY);
       applyViewport();
     });
 
-    dom.svg.addEventListener('pointerup', () => {
+    el.addEventListener('pointerup', (e) => {
+      const moved = Math.hypot(e.clientX - view.startX, e.clientY - view.startY);
       view.dragging = false;
-      dom.svg.classList.remove('dragging');
+      el.classList.remove('dragging');
+      if (isCanvas) {
+        requestCanvasRender(); // Full-fidelity redraw after drag ends
+        if (moved < 5) pickCanvasNode(e);
+      }
     });
 
-    dom.svg.addEventListener('wheel', (e) => {
+    el.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const rect = dom.svg.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
 
-      const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      const newScale = Math.min(2.6, Math.max(0.35, view.scale * factor));
-      const ratio = newScale / view.scale;
+      if (isCanvas) {
+        const { sx: oldSx, sy: oldSy } = getCanvasScales();
+        const factor = e.deltaY < 0 ? 1.28 : 1 / 1.28;
+        const minScale = Math.min(0.00005, view.fitScaleX * 0.5);
+        const newScale = Math.min(2.6, Math.max(minScale, view.scale * factor));
 
-      view.x = mx - (mx - view.x) * ratio;
-      view.y = my - (my - view.y) * ratio;
-      view.scale = newScale;
-      applyViewport();
+        const wx = (mx - view.x) / oldSx;
+        const wy = (my - view.y) / oldSy;
+
+        view.scale = newScale;
+        const { sx: newSx, sy: newSy } = getCanvasScales();
+        view.x = mx - wx * newSx;
+        view.y = my - wy * newSy;
+        applyViewport();
+      } else {
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        const newScale = Math.min(2.6, Math.max(0.35, view.scale * factor));
+        const ratio = newScale / view.scale;
+
+        view.x = mx - (mx - view.x) * ratio;
+        view.y = my - (my - view.y) * ratio;
+        view.scale = newScale;
+        applyViewport();
+      }
     }, { passive: false });
+  }
 
+  function pickCanvasNode(e) {
+    if (!isLargeTree() || largeLayout.count === 0) return;
+    const rect = dom.canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const { sx, sy } = getCanvasScales();
+    const wx = (mx - view.x) / sx;
+    const wy = (my - view.y) / sy;
+
+    // Binary search nearest X in sorted xs[]
+    const { xs, ys, nodes, count } = largeLayout;
+    let lo = 0, hi = count - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (xs[mid] < wx) lo = mid + 1;
+      else hi = mid;
+    }
+
+    const searchSpan = 30;
+    const from = Math.max(0, lo - searchSpan);
+    const to = Math.min(count - 1, lo + searchSpan);
+    let bestIdx = -1;
+    let bestDist2 = 22 * 22; // 22px screen radius
+
+    for (let i = from; i <= to; i++) {
+      const dx = (xs[i] - wx) * sx;
+      const dy = (ys[i] - wy) * sy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDist2) {
+        bestDist2 = d2;
+        bestIdx = i;
+      }
+    }
+
+    if (bestIdx >= 0) {
+      const v = String(nodes[bestIdx].val);
+      $('#input-search').value = v;
+      $('#input-remove').value = v;
+      $('#input-predsucc').value = v;
+    }
+  }
+
+  function initPanZoom() {
+    bindPanZoomSurface(dom.svg, false);
+    bindPanZoomSurface(dom.canvas, true);
     window.addEventListener('resize', resetView);
   }
 
@@ -1648,12 +2816,24 @@
       silentInsertIterative(arr[i]);
     }
     lastImportMeta = importMeta;
-    loadSnapshots([
-      makeSnap({
-        status: { vi: msgVi, en: msgEn }
-      })
-    ], false);
-    resetView();
+
+    if (isLargeTree()) {
+      rebuildLargeLayout();
+      syncRendererMode();
+      resetView();
+      startLargeStream((function* () {
+        yield {
+          nodeStates: {},
+          edgeStates: {},
+          code: [],
+          activeLine: -1,
+          status: { vi: msgVi, en: msgEn }
+        };
+      })(), false);
+    } else {
+      loadSnapshots([makeSnap({ status: { vi: msgVi, en: msgEn } })], false);
+      resetView();
+    }
   }
 
   async function handleRawFileImport(event) {
@@ -1662,7 +2842,6 @@
 
     setLoading(true, `${I18N[lang].loadingFile} (${file.name})`);
 
-    // Yield a frame so loading overlay paints before heavy parsing/inserting
     setTimeout(async () => {
       try {
         const t0 = performance.now();
@@ -1682,6 +2861,10 @@
           silentInsertIterative(numbers[i]);
         }
 
+        if (isLargeTree()) {
+          rebuildLargeLayout();
+        }
+
         const elapsedMs = (performance.now() - t0).toFixed(1);
         lastImportMeta = {
           name: file.name,
@@ -1693,8 +2876,22 @@
         const msgVi = `Đã nạp file "${file.name}": ${numbers.length.toLocaleString('vi-VN')} số thô → ${totalNodes.toLocaleString('vi-VN')} nút duy nhất (chiều cao ${getHeight(root)}) trong ${elapsedMs} ms.`;
         const msgEn = `Imported "${file.name}": ${numbers.length.toLocaleString('en-US')} raw numbers → ${totalNodes.toLocaleString('en-US')} unique nodes (height ${getHeight(root)}) in ${elapsedMs} ms.`;
 
-        loadSnapshots([makeSnap({ status: { vi: msgVi, en: msgEn } })], false);
-        resetView();
+        if (isLargeTree()) {
+          syncRendererMode();
+          resetView();
+          startLargeStream((function* () {
+            yield {
+              nodeStates: {},
+              edgeStates: {},
+              code: [],
+              activeLine: -1,
+              status: { vi: msgVi, en: msgEn }
+            };
+          })(), false);
+        } else {
+          loadSnapshots([makeSnap({ status: { vi: msgVi, en: msgEn } })], false);
+          resetView();
+        }
       } catch (err) {
         alert('Error: ' + err.message);
       } finally {
@@ -1719,7 +2916,9 @@
     });
     dom.btnLang.textContent = lang.toUpperCase();
     updateStatsBanner();
-    if (snapshots.length) {
+    if (isLargeTree()) {
+      renderLargeStepUI();
+    } else if (snapshots.length) {
       renderSnapshot(currentStep);
     }
   }
@@ -1762,6 +2961,7 @@
       sw.addEventListener('click', () => {
         document.body.setAttribute('data-theme', sw.dataset.theme);
         $$('.swatch').forEach((s) => s.classList.toggle('active', s === sw));
+        if (isLargeTree()) requestCanvasRender();
       });
     });
 
@@ -1773,6 +2973,19 @@
 
     // Reset view
     $('#btn-reset-view').addEventListener('click', resetView);
+
+    // Clicking a chip in the 10-step sliding window jumps directly to that step
+    dom.stepWindowChips.addEventListener('click', (e) => {
+      const chip = e.target.closest('.sw-chip[data-win-idx]');
+      if (!chip || !stream) return;
+      stopPlayback();
+      const idx = Number(chip.getAttribute('data-win-idx'));
+      if (idx >= 0 && idx < stream.window.length) {
+        stream.cursor = idx;
+        renderLargeStepUI();
+        requestCanvasRender();
+      }
+    });
 
     // Drawer & Panel toggles
     $('#actions-toggle').addEventListener('click', () => {
@@ -1900,24 +3113,53 @@
     });
     $('#pb-first').addEventListener('click', () => {
       stopPlayback();
-      renderSnapshot(0);
+      if (isLargeTree()) {
+        if (stream && stream.window.length) {
+          stream.cursor = 0;
+          renderLargeStepUI();
+          requestCanvasRender();
+        }
+      } else {
+        renderSnapshot(0);
+      }
     });
     $('#pb-prev').addEventListener('click', () => {
       stopPlayback();
-      if (currentStep > 0) renderSnapshot(currentStep - 1);
+      if (isLargeTree()) {
+        stepBackwardLargeStream();
+      } else if (currentStep > 0) {
+        renderSnapshot(currentStep - 1);
+      }
     });
     $('#pb-next').addEventListener('click', () => {
       stopPlayback();
-      if (currentStep < snapshots.length - 1) renderSnapshot(currentStep + 1);
+      if (isLargeTree()) {
+        advanceLargeStream();
+      } else if (currentStep < snapshots.length - 1) {
+        renderSnapshot(currentStep + 1);
+      }
     });
     $('#pb-last').addEventListener('click', () => {
       stopPlayback();
-      renderSnapshot(snapshots.length - 1);
+      if (isLargeTree()) {
+        fastForwardLargeStream();
+      } else {
+        renderSnapshot(snapshots.length - 1);
+      }
     });
 
     dom.timelineSlider.addEventListener('input', () => {
       stopPlayback();
-      renderSnapshot(Number(dom.timelineSlider.value));
+      const idx = Number(dom.timelineSlider.value);
+      if (isLargeTree()) {
+        if (stream && idx >= 0 && idx < stream.window.length) {
+          stream.cursor = idx;
+          renderLargeStepUI();
+          requestCanvasRender();
+        }
+      } else {
+        renderSnapshot(idx);
+      }
     });
 
     // Keyboard shortcuts
@@ -1929,10 +3171,12 @@
         else startPlayback();
       } else if (e.code === 'ArrowLeft') {
         stopPlayback();
-        if (currentStep > 0) renderSnapshot(currentStep - 1);
+        if (isLargeTree()) stepBackwardLargeStream();
+        else if (currentStep > 0) renderSnapshot(currentStep - 1);
       } else if (e.code === 'ArrowRight') {
         stopPlayback();
-        if (currentStep < snapshots.length - 1) renderSnapshot(currentStep + 1);
+        if (isLargeTree()) advanceLargeStream();
+        else if (currentStep < snapshots.length - 1) renderSnapshot(currentStep + 1);
       }
     });
   }

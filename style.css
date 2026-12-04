@@ -1,5 +1,6 @@
 /* =========================================================
    TreeLab — VisuAlgo Style Theme & Layout
+   Optimized for Full-Tree Canvas + 10-Step Sliding Window
    ========================================================= */
 
 :root {
@@ -196,7 +197,10 @@ html, body {
   overflow: hidden;
 }
 
-#viz-svg {
+#viz-svg,
+#viz-canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
@@ -204,7 +208,8 @@ html, body {
   touch-action: none;
 }
 
-#viz-svg.dragging {
+#viz-svg.dragging,
+#viz-canvas.dragging {
   cursor: grabbing;
 }
 
@@ -227,13 +232,15 @@ html, body {
   position: absolute;
   top: 12px;
   right: 14px;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.65);
   color: #fff;
   font-size: 11px;
   font-weight: 600;
+  font-family: var(--font-mono);
   padding: 3px 8px;
   border-radius: 2px;
   pointer-events: none;
+  z-index: 25;
 }
 
 /* Large Dataset Stats Banner */
@@ -250,7 +257,7 @@ html, body {
   align-items: center;
   gap: 10px;
   font-size: 12px;
-  max-width: calc(100% - 110px);
+  max-width: calc(100% - 120px);
   z-index: 22;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
 }
@@ -270,6 +277,69 @@ html, body {
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.35;
+}
+
+/* Sliding Window Step Bar (Max 10 Steps in Large Mode) */
+#step-window-bar {
+  position: absolute;
+  top: 48px;
+  left: 14px;
+  background: rgba(20, 20, 20, 0.88);
+  color: #eee;
+  padding: 5px 10px;
+  border-radius: 3px;
+  border-left: 3px solid var(--node-visited-fill);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 22;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+  max-width: calc(100% - 28px);
+}
+
+#step-window-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #bbb;
+  white-space: nowrap;
+}
+
+#step-window-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.sw-chip {
+  background: #333;
+  color: #ddd;
+  border: 1px solid #4a4a4a;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.sw-chip:hover {
+  background: #4a4a4a;
+  color: #fff;
+}
+
+.sw-chip.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.sw-chip.more-indicator {
+  background: transparent;
+  border: 1px dashed #666;
+  color: #aaa;
+  cursor: default;
 }
 
 /* Loading Overlay */
@@ -313,7 +383,7 @@ html, body {
 /* Traversal Output Banner */
 #traversal-bar {
   position: absolute;
-  top: 52px;
+  top: 86px;
   left: 50%;
   transform: translateX(-50%);
   background: rgba(0, 0, 0, 0.85);
@@ -769,7 +839,7 @@ html, body {
   font-size: 12px;
   font-family: var(--font-mono);
   color: #ccc;
-  min-width: 56px;
+  min-width: 82px;
   text-align: right;
 }
 

@@ -42,6 +42,12 @@
       <span id="stats-text"></span>
     </div>
 
+    <!-- SLIDING WINDOW STEP BAR (LARGE MODE, MAX 10 STEPS) -->
+    <div id="step-window-bar" class="hidden">
+      <span id="step-window-label" data-i18n="stepWindowLabel">Cửa sổ 10 bước:</span>
+      <div id="step-window-chips"></div>
+    </div>
+
     <!-- TRAVERSAL OUTPUT BANNER -->
     <div id="traversal-bar" class="hidden">
       <span id="traversal-label"></span>
@@ -56,12 +62,16 @@
       </div>
     </div>
 
+    <!-- SVG RENDERER (SMALL / MEDIUM TREES) -->
     <svg id="viz-svg" xmlns="http://www.w3.org/2000/svg">
       <g id="viewport-group">
         <g id="edges-layer"></g>
         <g id="nodes-layer"></g>
       </g>
     </svg>
+
+    <!-- HIGH-PERFORMANCE CANVAS RENDERER (FULL TREE FOR LARGE DATA) -->
+    <canvas id="viz-canvas" class="hidden"></canvas>
 
     <div id="empty-hint" class="hidden" data-i18n="emptyHint">
       Cây đang rỗng. Chọn "Tạo cây" hoặc "Chèn" ở góc dưới trái.
