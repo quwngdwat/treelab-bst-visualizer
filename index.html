@@ -16,9 +16,9 @@
       </div>
       <span class="topbar-sep">/</span>
       <button class="ext-tab active" data-ext-view="viz">Trực quan hóa</button>
-   <button class="ext-tab" data-ext-view="test">Kiểm thử &amp; Bộ test</button>
-   <button class="ext-tab" data-ext-view="bench">Thực nghiệm &amp; Đồ thị</button>
-   <span class="topbar-sep">/</span>
+      <button class="ext-tab" data-ext-view="test">Kiểm thử &amp; Bộ test</button>
+      <button class="ext-tab" data-ext-view="bench">Thực nghiệm &amp; Đồ thị</button>
+      <span class="topbar-sep">/</span>
       <div class="mode-switcher" role="tablist" aria-label="Tree Mode">
         <button id="mode-bst" class="mode-btn active" data-mode="bst" role="tab" aria-selected="true">BST</button>
         <button id="mode-avl" class="mode-btn" data-mode="avl" role="tab" aria-selected="false">AVL</button>
@@ -188,79 +188,138 @@
     </aside>
   </main>
 
-  <div class="ext-card">
-    <div class="ext-header">
-      <div>
-        <h2>2. Kiểm thử tính đúng &amp; Bất biến cấu trúc (BST, AVL, Đỏ-Đen, Splay)</h2>
-        <p class="ext-sub">Đối chiếu kết quả duyệt Inorder, Tìm kiếm, Xóa của cả 4 cấu trúc cây với <code>Set</code> chuẩn qua 8 ca kiểm thử.</p>
+  <!-- PANEL KIỂM THỬ & BỘ TEST -->
+  <section id="ext-panel-test" class="ext-workspace hidden">
+    <div class="ext-container">
+      <div class="ext-card">
+        <h2>1. Bộ sinh dữ liệu thực nghiệm tất định (Mulberry32)</h2>
+        <p class="ext-sub">Xuất tệp <code>.txt</code> chuẩn định dạng (Dòng 1: <code>n</code>; Dòng 2: <code>n</code> số nguyên cách nhau bởi dấu cách).</p>
+        <div class="ext-row">
+          <label>Seed: <input type="number" id="ext-gen-seed" class="ext-input" value="20260707" /></label>
+          <label>Kích thước n:
+            <select id="ext-gen-n" class="ext-select">
+              <option value="20">20</option>
+              <option value="100">100</option>
+              <option value="500">500</option>
+              <option value="1000" selected>1.000</option>
+              <option value="5000">5.000</option>
+              <option value="10000">10.000</option>
+              <option value="20000">20.000</option>
+            </select>
+          </label>
+          <label>Kiểu dữ liệu:
+            <select id="ext-gen-dist" class="ext-select">
+              <option value="random">Ngẫu nhiên (random)</option>
+              <option value="sorted">Đã sắp xếp tăng dần (sorted)</option>
+              <option value="reverse">Giảm dần (reverse)</option>
+              <option value="nearly_sorted">Gần có thứ tự (nearly_sorted)</option>
+            </select>
+          </label>
+          <button id="ext-btn-download-txt" class="ext-btn primary">Tải tệp bộ test (.txt)</button>
+          <button id="ext-btn-load-viz" class="ext-btn dark">Nạp sang Trực quan hóa</button>
+        </div>
+        <pre id="ext-gen-preview" class="ext-code">Nhấn "Tải tệp bộ test (.txt)" để xuất file dữ liệu thô.</pre>
       </div>
-      <button id="ext-btn-run-tests" class="ext-btn primary">Chạy 8 ca kiểm thử</button>
-    </div>
-    <div id="ext-test-summary" class="ext-summary">Nhấn "Chạy 8 ca kiểm thử" để kiểm tra.</div>
-    <div class="ext-table-wrap">
-      <table class="ext-table">
-        <thead>
-          <tr>
-            <th>STT</th>
-            <th>Tên ca kiểm thử</th>
-            <th>Số thao tác</th>
-            <th>BST</th>
-            <th>AVL</th>
-            <th>Đỏ-Đen</th>
-            <th>Splay</th>
-            <th>Kết quả</th>
-          </tr>
-        </thead>
-        <tbody id="ext-test-body"></tbody>
-      </table>
-    </div>
-  </div>
-</div>
-    <div class="ext-row">
-      <label>Đại lượng:
-        <select id="ext-chart-metric" class="ext-select">
-          <option value="height" selected>Chiều cao cây (h) vs log₂(n)</option>
-          <option value="time">Thời gian thực thi (ms)</option>
-          <option value="ops">Số phép toán cơ bản (So sánh + Gán + Xoay)</option>
-        </select>
-      </label>
-      <label>Dữ liệu:
-        <select id="ext-chart-dataset" class="ext-select">
-          <option value="random" selected>Ngẫu nhiên (Random)</option>
-          <option value="sorted">Đã sắp xếp (Sorted — Xấu nhất BST)</option>
-        </select>
-      </label>
-      <label>Thang trục Y:
-        <select id="ext-chart-scale" class="ext-select">
-          <option value="linear" selected>Tuyến tính (Linear)</option>
-          <option value="log10">Logarit (log₁₀)</option>
-        </select>
-      </label>
-      <label><input type="checkbox" id="ext-chart-theory" checked /> Vẽ chồng đường lý thuyết</label>
-    </div>
 
-    <div class="ext-chart-box">
-      <canvas id="ext-bench-canvas"></canvas>
+      <div class="ext-card">
+        <div class="ext-header">
+          <div>
+            <h2>2. Kiểm thử tính đúng &amp; Bất biến cấu trúc (BST, AVL, Đỏ-Đen, Splay)</h2>
+            <p class="ext-sub">Đối chiếu kết quả duyệt Inorder, Tìm kiếm, Xóa của cả 4 cấu trúc cây với <code>Set</code> chuẩn qua 8 ca kiểm thử.</p>
+          </div>
+          <button id="ext-btn-run-tests" class="ext-btn primary">Chạy 8 ca kiểm thử</button>
+        </div>
+        <div id="ext-test-summary" class="ext-summary">Nhấn "Chạy 8 ca kiểm thử" để kiểm tra.</div>
+        <div class="ext-table-wrap">
+          <table class="ext-table">
+            <thead>
+              <tr>
+                <th>STT</th>
+                <th>Tên ca kiểm thử</th>
+                <th>Số thao tác</th>
+                <th>BST</th>
+                <th>AVL</th>
+                <th>Đỏ-Đen</th>
+                <th>Splay</th>
+                <th>Kết quả</th>
+              </tr>
+            </thead>
+            <tbody id="ext-test-body"></tbody>
+          </table>
+        </div>
+      </div>
     </div>
+  </section>
 
-    <div class="ext-table-wrap" style="margin-top: 14px;">
-      <table class="ext-table">
-        <thead>
-          <tr>
-            <th>Dữ liệu</th>
-            <th>Kích thước n</th>
-            <th>BST (h / ms / Phép toán)</th>
-            <th>AVL (h / ms / Phép toán)</th>
-            <th>Đỏ-Đen (h / ms / Phép toán)</th>
-            <th>Splay (h / ms / Phép toán)</th>
-            <th>&lfloor;log₂(n)&rfloor;</th>
-          </tr>
-        </thead>
-        <tbody id="ext-bench-body"></tbody>
-      </table>
+  <!-- PANEL THỰC NGHIỆM & ĐỒ THỊ -->
+  <section id="ext-panel-bench" class="ext-workspace hidden">
+    <div class="ext-container">
+      <div class="ext-card">
+        <div class="ext-header">
+          <div>
+            <h2>Thực nghiệm &amp; Đối chiếu đường lý thuyết (9 mức n &times; 5 lần chạy)</h2>
+            <p class="ext-sub">Đo đồng thời chiều cao cây, thời gian thực thi (ms) và số phép toán cơ bản trên dữ liệu Ngẫu nhiên và Đã sắp xếp.</p>
+          </div>
+          <div class="ext-row">
+            <label>Số lần lặp/mức:
+              <select id="ext-bench-trials" class="ext-select">
+                <option value="3">3 lần</option>
+                <option value="5" selected>5 lần</option>
+                <option value="10">10 lần</option>
+              </select>
+            </label>
+            <button id="ext-btn-run-bench" class="ext-btn primary">Chạy thực nghiệm</button>
+            <button id="ext-btn-export-csv" class="ext-btn dark" disabled>Xuất số liệu thô (.CSV)</button>
+          </div>
+        </div>
+        <div id="ext-bench-status" class="ext-summary">Chưa chạy thực nghiệm.</div>
+
+        <div class="ext-row">
+          <label>Đại lượng:
+            <select id="ext-chart-metric" class="ext-select">
+              <option value="height" selected>Chiều cao cây (h) vs log₂(n)</option>
+              <option value="time">Thời gian thực thi (ms)</option>
+              <option value="ops">Số phép toán cơ bản (So sánh + Gán + Xoay)</option>
+            </select>
+          </label>
+          <label>Dữ liệu:
+            <select id="ext-chart-dataset" class="ext-select">
+              <option value="random" selected>Ngẫu nhiên (Random)</option>
+              <option value="sorted">Đã sắp xếp (Sorted — Xấu nhất BST)</option>
+            </select>
+          </label>
+          <label>Thang trục Y:
+            <select id="ext-chart-scale" class="ext-select">
+              <option value="linear" selected>Tuyến tính (Linear)</option>
+              <option value="log10">Logarit (log₁₀)</option>
+            </select>
+          </label>
+          <label><input type="checkbox" id="ext-chart-theory" checked /> Vẽ chồng đường lý thuyết</label>
+        </div>
+
+        <div class="ext-chart-box">
+          <canvas id="ext-bench-canvas"></canvas>
+        </div>
+
+        <div class="ext-table-wrap" style="margin-top: 14px;">
+          <table class="ext-table">
+            <thead>
+              <tr>
+                <th>Dữ liệu</th>
+                <th>Kích thước n</th>
+                <th>BST (h / ms / Phép toán)</th>
+                <th>AVL (h / ms / Phép toán)</th>
+                <th>Đỏ-Đen (h / ms / Phép toán)</th>
+                <th>Splay (h / ms / Phép toán)</th>
+                <th>&lfloor;log₂(n)&rfloor;</th>
+              </tr>
+            </thead>
+            <tbody id="ext-bench-body"></tbody>
+          </table>
+        </div>
+      </div>
     </div>
-  </div>
-</div>
+  </section>
 
   <!-- BOTTOM PLAYBACK BAR -->
   <footer id="playback-bar">

@@ -3195,3 +3195,1030 @@
 
   document.addEventListener('DOMContentLoaded', init);
 })();
+/* =========================================================
+   TreeLab Extension Module (extra.js)
+   - Standalone BST, AVL, Red-Black (CLRS) & Splay Trees
+   - Deterministic Data Generator (Mulberry32 -> .txt)
+   - 8-Case Automated Correctness & Invariant Suite
+   - Controlled Benchmark (9 sizes x 5 trials) + Canvas Charts
+   ========================================================= */
+
+(() => {
+  'use strict';
+
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+  // -------------------- 1. MULBERRY32 PRNG --------------------
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function generateDataset(n, dist, seed = 20260707) {
+    const rng = mulberry32(seed);
+    const arr = new Array(n);
+    for (let i = 0; i < n; i++) arr[i] = i + 1;
+
+    if (dist === 'sorted') return arr;
+    if (dist === 'reverse') return arr.reverse();
+    if (dist === 'nearly_sorted') {
+      const swaps = Math.max(1, Math.floor(n * 0.05));
+      for (let s = 0; s < swaps; s++) {
+        const i = Math.floor(rng() * n);
+        const j = Math.floor(rng() * n);
+        const tmp = arr[i];
+        arr[i] = arr[j];
+        arr[j] = tmp;
+      }
+      return arr;
+    }
+    for (let i = n - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+    return arr;
+  }
+
+  // -------------------- 2. 4 TREE IMPLEMENTATIONS --------------------
+  class InstrumentedTree {
+    constructor(type) {
+      this.type = type; // 'bst' | 'avl' | 'rbt' | 'splay'
+      this.root = null;
+      this.size = 0;
+      this.metrics = { comparisons: 0, assignments: 0, rotations: 0 };
+    }
+
+    _node(val, color = 'RED') {
+      return { val, left: null, right: null, parent: null, height: 1, color };
+    }
+
+    _updateH(n) {
+      const lh = n.left ? n.left.height : 0;
+      const rh = n.right ? n.right.height : 0;
+      n.height = 1 + (lh > rh ? lh : rh);
+    }
+
+    _bf(n) {
+      return (n.left ? n.left.height : 0) - (n.right ? n.right.height : 0);
+    }
+
+    _rotRight(y) {
+      this.metrics.rotations++;
+      const x = y.left;
+      const T2 = x.right;
+      const p = y.parent;
+
+      x.right = y;
+      y.parent = x;
+      y.left = T2;
+      if (T2) T2.parent = y;
+      x.parent = p;
+
+      if (!p) this.root = x;
+      else if (p.left === y) p.left = x;
+      else p.right = x;
+
+      this.metrics.assignments += 4;
+      if (this.type === 'avl') {
+        this._updateH(y);
+        this._updateH(x);
+      }
+      return x;
+    }
+
+    _rotLeft(x) {
+      this.metrics.rotations++;
+      const y = x.right;
+      const T2 = y.left;
+      const p = x.parent;
+
+      y.left = x;
+      x.parent = y;
+      x.right = T2;
+      if (T2) T2.parent = x;
+      y.parent = p;
+
+      if (!p) this.root = y;
+      else if (p.left === x) p.left = y;
+      else p.right = y;
+
+      this.metrics.assignments += 4;
+      if (this.type === 'avl') {
+        this._updateH(x);
+        this._updateH(y);
+      }
+      return y;
+    }
+
+    _transplant(u, v) {
+      if (!u.parent) this.root = v;
+      else if (u === u.parent.left) u.parent.left = v;
+      else u.parent.right = v;
+      if (v) v.parent = u.parent;
+      this.metrics.assignments += 2;
+    }
+
+    _splay(x) {
+      while (x && x.parent) {
+        const p = x.parent;
+        const g = p.parent;
+        if (!g) {
+          if (x === p.left) this._rotRight(p);
+          else this._rotLeft(p);
+        } else if (x === p.left && p === g.left) {
+          this._rotRight(g);
+          this._rotRight(p);
+        } else if (x === p.right && p === g.right) {
+          this._rotLeft(g);
+          this._rotLeft(p);
+        } else if (x === p.right && p === g.left) {
+          this._rotLeft(p);
+          this._rotRight(g);
+        } else {
+          this._rotRight(p);
+          this._rotLeft(g);
+        }
+      }
+      this.root = x;
+    }
+
+    _rbtInsertFixup(z) {
+      while (z.parent && z.parent.color === 'RED') {
+        const p = z.parent;
+        const gp = p.parent;
+        if (!gp) break;
+        if (p === gp.left) {
+          const y = gp.right;
+          if (y && y.color === 'RED') {
+            p.color = 'BLACK';
+            y.color = 'BLACK';
+            gp.color = 'RED';
+            this.metrics.assignments += 3;
+            z = gp;
+          } else {
+            if (z === p.right) {
+              z = p;
+              this._rotLeft(z);
+            }
+            z.parent.color = 'BLACK';
+            z.parent.parent.color = 'RED';
+            this.metrics.assignments += 2;
+            this._rotRight(z.parent.parent);
+          }
+        } else {
+          const y = gp.left;
+          if (y && y.color === 'RED') {
+            p.color = 'BLACK';
+            y.color = 'BLACK';
+            gp.color = 'RED';
+            this.metrics.assignments += 3;
+            z = gp;
+          } else {
+            if (z === p.left) {
+              z = p;
+              this._rotRight(z);
+            }
+            z.parent.color = 'BLACK';
+            z.parent.parent.color = 'RED';
+            this.metrics.assignments += 2;
+            this._rotLeft(z.parent.parent);
+          }
+        }
+      }
+      if (this.root) this.root.color = 'BLACK';
+    }
+
+    _rbtDeleteFixup(x, xParent) {
+      while (x !== this.root && (!x || x.color === 'BLACK')) {
+        if (!xParent) break;
+        if (x === xParent.left) {
+          let w = xParent.right;
+          if (!w) break;
+          if (w.color === 'RED') {
+            w.color = 'BLACK';
+            xParent.color = 'RED';
+            this._rotLeft(xParent);
+            w = xParent.right;
+            if (!w) break;
+          }
+          const lBlk = !w.left || w.left.color === 'BLACK';
+          const rBlk = !w.right || w.right.color === 'BLACK';
+          if (lBlk && rBlk) {
+            w.color = 'RED';
+            x = xParent;
+            xParent = x.parent;
+          } else {
+            if (rBlk) {
+              if (w.left) w.left.color = 'BLACK';
+              w.color = 'RED';
+              this._rotRight(w);
+              w = xParent.right;
+            }
+            if (w) {
+              w.color = xParent.color;
+              xParent.color = 'BLACK';
+              if (w.right) w.right.color = 'BLACK';
+              this._rotLeft(xParent);
+            }
+            x = this.root;
+            xParent = null;
+          }
+        } else {
+          let w = xParent.left;
+          if (!w) break;
+          if (w.color === 'RED') {
+            w.color = 'BLACK';
+            xParent.color = 'RED';
+            this._rotRight(xParent);
+            w = xParent.left;
+            if (!w) break;
+          }
+          const lBlk = !w.left || w.left.color === 'BLACK';
+          const rBlk = !w.right || w.right.color === 'BLACK';
+          if (lBlk && rBlk) {
+            w.color = 'RED';
+            x = xParent;
+            xParent = x.parent;
+          } else {
+            if (lBlk) {
+              if (w.right) w.right.color = 'BLACK';
+              w.color = 'RED';
+              this._rotLeft(w);
+              w = xParent.left;
+            }
+            if (w) {
+              w.color = xParent.color;
+              xParent.color = 'BLACK';
+              if (w.left) w.left.color = 'BLACK';
+              this._rotRight(xParent);
+            }
+            x = this.root;
+            xParent = null;
+          }
+        }
+      }
+      if (x) x.color = 'BLACK';
+    }
+
+    insert(val) {
+      if (!this.root) {
+        this.root = this._node(val, 'BLACK');
+        this.size = 1;
+        this.metrics.assignments++;
+        return true;
+      }
+
+      let curr = this.root;
+      let added = null;
+      while (curr) {
+        this.metrics.comparisons++;
+        if (val === curr.val) {
+          if (this.type === 'splay') this._splay(curr);
+          return false;
+        }
+        if (val < curr.val) {
+          if (!curr.left) {
+            added = this._node(val, 'RED');
+            added.parent = curr;
+            curr.left = added;
+            this.metrics.assignments += 2;
+            this.size++;
+            break;
+          }
+          curr = curr.left;
+        } else {
+          if (!curr.right) {
+            added = this._node(val, 'RED');
+            added.parent = curr;
+            curr.right = added;
+            this.metrics.assignments += 2;
+            this.size++;
+            break;
+          }
+          curr = curr.right;
+        }
+      }
+
+      if (this.type === 'rbt') {
+        this._rbtInsertFixup(added);
+        return true;
+      }
+      if (this.type === 'splay') {
+        this._splay(added);
+        return true;
+      }
+
+      let anc = added.parent;
+      while (anc) {
+        const oldH = anc.height;
+        this._updateH(anc);
+        this.metrics.assignments++;
+        if (this.type === 'avl') {
+          const bf = this._bf(anc);
+          if (bf > 1) {
+            if (this._bf(anc.left) < 0) this._rotLeft(anc.left);
+            this._rotRight(anc);
+            break;
+          } else if (bf < -1) {
+            if (this._bf(anc.right) > 0) this._rotRight(anc.right);
+            this._rotLeft(anc);
+            break;
+          }
+        }
+        if (anc.height === oldH) break;
+        anc = anc.parent;
+      }
+      return true;
+    }
+
+    search(val) {
+      let curr = this.root;
+      let last = null;
+      while (curr) {
+        last = curr;
+        this.metrics.comparisons++;
+        if (val === curr.val) {
+          if (this.type === 'splay') this._splay(curr);
+          return true;
+        }
+        curr = val < curr.val ? curr.left : curr.right;
+      }
+      if (this.type === 'splay' && last) this._splay(last);
+      return false;
+    }
+
+    remove(val) {
+      if (!this.root) return false;
+
+      if (this.type === 'splay') {
+        let curr = this.root;
+        let last = null;
+        while (curr) {
+          last = curr;
+          this.metrics.comparisons++;
+          if (val === curr.val) break;
+          curr = val < curr.val ? curr.left : curr.right;
+        }
+        if (last) this._splay(last);
+        if (!this.root || this.root.val !== val) return false;
+
+        const L = this.root.left;
+        const R = this.root.right;
+        this.size--;
+        if (!L) {
+          this.root = R;
+          if (R) R.parent = null;
+        } else {
+          L.parent = null;
+          this.root = L;
+          let maxL = L;
+          while (maxL.right) maxL = maxL.right;
+          this._splay(maxL);
+          maxL.right = R;
+          if (R) R.parent = maxL;
+          this.root = maxL;
+        }
+        return true;
+      }
+
+      let curr = this.root;
+      while (curr && curr.val !== val) {
+        this.metrics.comparisons++;
+        curr = val < curr.val ? curr.left : curr.right;
+      }
+      if (!curr) return false;
+
+      let y = curr;
+      let yOrigColor = y.color;
+      let x = null;
+      let xParent = null;
+      let heightStart = curr.parent;
+
+      if (!curr.left) {
+        x = curr.right;
+        xParent = curr.parent;
+        this._transplant(curr, curr.right);
+      } else if (!curr.right) {
+        x = curr.left;
+        xParent = curr.parent;
+        this._transplant(curr, curr.left);
+      } else {
+        y = curr.right;
+        while (y.left) y = y.left;
+        yOrigColor = y.color;
+        x = y.right;
+        if (y.parent === curr) {
+          xParent = y;
+          heightStart = y;
+        } else {
+          xParent = y.parent;
+          heightStart = y.parent;
+          this._transplant(y, y.right);
+          y.right = curr.right;
+          if (y.right) y.right.parent = y;
+        }
+        this._transplant(curr, y);
+        y.left = curr.left;
+        if (y.left) y.left.parent = y;
+        y.color = curr.color;
+      }
+      this.size--;
+
+      if (this.type === 'avl') {
+        let anc = heightStart;
+        while (anc) {
+          this._updateH(anc);
+          const bf = this._bf(anc);
+          if (bf > 1) {
+            if (this._bf(anc.left) < 0) this._rotLeft(anc.left);
+            anc = this._rotRight(anc);
+          } else if (bf < -1) {
+            if (this._bf(anc.right) > 0) this._rotRight(anc.right);
+            anc = this._rotLeft(anc);
+          }
+          anc = anc.parent;
+        }
+      } else if (this.type === 'rbt' && yOrigColor === 'BLACK') {
+        this._rbtDeleteFixup(x, xParent);
+      }
+      return true;
+    }
+
+    inorder() {
+      const res = [];
+      const stack = [];
+      let c = this.root;
+      while (c || stack.length) {
+        while (c) {
+          stack.push(c);
+          c = c.left;
+        }
+        c = stack.pop();
+        res.push(c.val);
+        c = c.right;
+      }
+      return res;
+    }
+
+    height() {
+      if (!this.root) return 0;
+      let maxH = 0;
+      const stack = [[this.root, 1]];
+      while (stack.length) {
+        const [node, h] = stack.pop();
+        if (h > maxH) maxH = h;
+        if (node.left) stack.push([node.left, h + 1]);
+        if (node.right) stack.push([node.right, h + 1]);
+      }
+      return maxH;
+    }
+
+    verifyInvariants() {
+      const arr = this.inorder();
+      if (arr.length !== this.size) return false;
+      for (let i = 1; i < arr.length; i++) {
+        if (arr[i - 1] >= arr[i]) return false;
+      }
+      if (!this.root) return true;
+
+      if (this.type === 'avl') {
+        let ok = true;
+        const checkH = (n) => {
+          if (!n) return 0;
+          const lh = checkH(n.left);
+          const rh = checkH(n.right);
+          if (Math.abs(lh - rh) > 1 || n.height !== 1 + Math.max(lh, rh)) ok = false;
+          return 1 + Math.max(lh, rh);
+        };
+        checkH(this.root);
+        return ok;
+      }
+
+      if (this.type === 'rbt') {
+        if (this.root.color !== 'BLACK') return false;
+        let ok = true;
+        const checkRB = (n) => {
+          if (!n) return 1;
+          if (n.color === 'RED') {
+            if ((n.left && n.left.color === 'RED') || (n.right && n.right.color === 'RED')) {
+              ok = false;
+            }
+          }
+          const lbh = checkRB(n.left);
+          const rbh = checkRB(n.right);
+          if (lbh !== rbh) ok = false;
+          return lbh + (n.color === 'BLACK' ? 1 : 0);
+        };
+        checkRB(this.root);
+        return ok;
+      }
+
+      return true;
+    }
+  }
+
+  // -------------------- 3. TAB SWITCHING --------------------
+  let lastBenchData = null;
+
+  function switchExtView(target) {
+    $$('.ext-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.extView === target);
+    });
+
+    const panelTest = $('#ext-panel-test');
+    const panelBench = $('#ext-panel-bench');
+    const modeSwitcher = $('.mode-switcher');
+    const btnReset = $('#btn-reset-view');
+
+    panelTest.classList.toggle('hidden', target !== 'test');
+    panelBench.classList.toggle('hidden', target !== 'bench');
+
+    const isViz = target === 'viz';
+    if (modeSwitcher) modeSwitcher.classList.toggle('hidden', !isViz);
+    if (btnReset) btnReset.classList.toggle('hidden', !isViz);
+
+    if (target === 'bench' && lastBenchData) {
+      renderBenchmarkChart();
+    }
+  }
+
+  // -------------------- 4. DATA GENERATOR & TEST SUITE --------------------
+  function initTestAndGenerator() {
+    $('#ext-btn-download-txt').addEventListener('click', () => {
+      const seed = Number($('#ext-gen-seed').value) || 20260707;
+      const n = Number($('#ext-gen-n').value) || 1000;
+      const dist = $('#ext-gen-dist').value;
+      const data = generateDataset(n, dist, seed);
+
+      const content = `${n}\n${data.join(' ')}\n`;
+      const preview = data.slice(0, 30).join(' ') + (n > 30 ? ' ...' : '');
+      $('#ext-gen-preview').textContent = `Dòng 1: ${n}\nDòng 2: ${preview}`;
+
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `test_n${n}_${dist}_seed${seed}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    $('#ext-btn-load-viz').addEventListener('click', () => {
+      const seed = Number($('#ext-gen-seed').value) || 20260707;
+      const n = Math.min(200, Number($('#ext-gen-n').value) || 20);
+      const dist = $('#ext-gen-dist').value;
+      const data = generateDataset(n, dist, seed);
+
+      switchExtView('viz');
+      const customInp = $('#input-create-custom');
+      const customBtn = $('#btn-create-custom');
+      if (customInp && customBtn) {
+        customInp.value = data.join(', ');
+        customBtn.click();
+      }
+    });
+
+    $('#ext-btn-run-tests').addEventListener('click', () => {
+      const testCases = [
+        { name: 'TC1: Cây rỗng & Xóa trên cây rỗng', ops: [['search', 10], ['remove', 10]] },
+        { name: 'TC2: Một nút gốc duy nhất', ops: [['insert', 42], ['search', 42], ['remove', 42], ['search', 42]] },
+        { name: 'TC3: Dãy tăng dần [1..50] (Xoay liên tiếp)', ops: Array.from({ length: 50 }, (_, i) => ['insert', i + 1]) },
+        {
+          name: 'TC4: Khóa trùng lặp & Xóa nút 2 con',
+          ops: [
+            ['insert', 50], ['insert', 30], ['insert', 70], ['insert', 30], ['insert', 20],
+            ['insert', 40], ['insert', 60], ['insert', 80], ['remove', 50], ['remove', 30]
+          ]
+        }
+      ];
+
+      [101, 202, 303, 404].forEach((s, idx) => {
+        const rng = mulberry32(20260707 + s);
+        const ops = [];
+        for (let step = 0; step < 1200; step++) {
+          const r = rng();
+          const val = 1 + Math.floor(rng() * 350);
+          if (r < 0.50) ops.push(['insert', val]);
+          else if (r < 0.78) ops.push(['search', val]);
+          else ops.push(['remove', val]);
+        }
+        testCases.push({ name: `TC${idx + 5}: Ngẫu nhiên 1.200 thao tác (Oracle Set #${idx + 1})`, ops });
+      });
+
+      const types = ['bst', 'avl', 'rbt', 'splay'];
+      const rows = [];
+      let allPass = true;
+
+      testCases.forEach((tc, idx) => {
+        const oracle = new Set();
+        const trees = {
+          bst: new InstrumentedTree('bst'),
+          avl: new InstrumentedTree('avl'),
+          rbt: new InstrumentedTree('rbt'),
+          splay: new InstrumentedTree('splay')
+        };
+        const okMap = { bst: true, avl: true, rbt: true, splay: true };
+
+        for (const [op, val] of tc.ops) {
+          if (op === 'insert') {
+            oracle.add(val);
+            for (const t of types) trees[t].insert(val);
+          } else if (op === 'remove') {
+            oracle.delete(val);
+            for (const t of types) trees[t].remove(val);
+          } else if (op === 'search') {
+            const exp = oracle.has(val);
+            for (const t of types) {
+              if (trees[t].search(val) !== exp) okMap[t] = false;
+            }
+          }
+        }
+
+        const expectedSorted = Array.from(oracle).sort((a, b) => a - b);
+        for (const t of types) {
+          if (!trees[t].verifyInvariants()) okMap[t] = false;
+          const actual = trees[t].inorder();
+          if (actual.length !== expectedSorted.length) {
+            okMap[t] = false;
+          } else {
+            for (let i = 0; i < actual.length; i++) {
+              if (actual[i] !== expectedSorted[i]) {
+                okMap[t] = false;
+                break;
+              }
+            }
+          }
+        }
+
+        const rowPass = types.every((t) => okMap[t]);
+        if (!rowPass) allPass = false;
+
+        const badge = (ok) =>
+          ok ? '<span class="ext-badge-pass">PASS</span>' : '<span class="ext-badge-fail">FAIL</span>';
+
+        rows.push(`
+          <tr>
+            <td>${idx + 1}</td>
+            <td style="font-family:var(--font-sans);font-weight:600">${tc.name}</td>
+            <td>${tc.ops.length}</td>
+            <td>${badge(okMap.bst)}</td>
+            <td>${badge(okMap.avl)}</td>
+            <td>${badge(okMap.rbt)}</td>
+            <td>${badge(okMap.splay)}</td>
+            <td>${badge(rowPass)}</td>
+          </tr>
+        `);
+      });
+
+      $('#ext-test-body').innerHTML = rows.join('');
+      const sumEl = $('#ext-test-summary');
+      sumEl.className = `ext-summary ${allPass ? 'pass' : 'fail'}`;
+      sumEl.textContent = allPass
+        ? 'ĐẠT 100% (8/8 ca kiểm thử): Cả 4 cấu trúc BST, AVL, Đỏ-Đen và Splay đều khớp hoàn toàn với Oracle Set và thỏa mãn mọi bất biến!'
+        : 'CÓ LỖI: Một số ca kiểm thử chưa đạt.';
+    });
+  }
+
+  // -------------------- 5. BENCHMARK & CHARTS --------------------
+  function meanAndStd(arr) {
+    const n = arr.length;
+    const mean = arr.reduce((s, v) => s + v, 0) / n;
+    const variance = n > 1 ? arr.reduce((s, v) => s + (v - mean) ** 2, 0) / (n - 1) : 0;
+    return { mean, std: Math.sqrt(variance) };
+  }
+
+  function initBenchmark() {
+    $('#ext-btn-run-bench').addEventListener('click', async () => {
+      const trials = Number($('#ext-bench-trials').value) || 5;
+      const sizes = [100, 250, 500, 1000, 2500, 5000, 10000, 15000, 20000];
+      const datasets = ['random', 'sorted'];
+      const types = ['bst', 'avl', 'rbt', 'splay'];
+
+      const btnRun = $('#ext-btn-run-bench');
+      const btnCsv = $('#ext-btn-export-csv');
+      const progText = $('#ext-bench-status');
+
+      btnRun.disabled = true;
+      btnCsv.disabled = true;
+
+      const rawRows = [];
+      const summary = { random: [], sorted: [] };
+      const totalSteps = datasets.length * sizes.length;
+      let done = 0;
+
+      for (const dist of datasets) {
+        for (const n of sizes) {
+          const bag = {
+            bst: { h: [], t: [], ops: [] },
+            avl: { h: [], t: [], ops: [] },
+            rbt: { h: [], t: [], ops: [] },
+            splay: { h: [], t: [], ops: [] }
+          };
+
+          for (let tr = 1; tr <= trials; tr++) {
+            const keys = generateDataset(n, dist, 20260707 + tr * 97);
+            const queries = generateDataset(n, 'random', 99991 + tr * 31);
+
+            for (const tType of types) {
+              const tree = new InstrumentedTree(tType);
+              const t0 = performance.now();
+              for (let i = 0; i < n; i++) tree.insert(keys[i]);
+              for (let i = 0; i < n; i++) tree.search(queries[i]);
+              const elapsed = performance.now() - t0;
+
+              const h = tree.height();
+              const totalOps = tree.metrics.comparisons + tree.metrics.assignments + tree.metrics.rotations;
+
+              bag[tType].h.push(h);
+              bag[tType].t.push(elapsed);
+              bag[tType].ops.push(totalOps);
+
+              rawRows.push({
+                trial: tr,
+                dataset: dist,
+                n,
+                tree: tType.toUpperCase(),
+                height: h,
+                time_ms: elapsed.toFixed(4),
+                comparisons: tree.metrics.comparisons,
+                assignments: tree.metrics.assignments,
+                rotations: tree.metrics.rotations,
+                total_ops: totalOps
+              });
+            }
+          }
+
+          const row = { n };
+          for (const tType of types) {
+            row[tType] = {
+              height: meanAndStd(bag[tType].h),
+              time: meanAndStd(bag[tType].t),
+              ops: meanAndStd(bag[tType].ops)
+            };
+          }
+          summary[dist].push(row);
+
+          done++;
+          progText.textContent = `Đang đo: ${Math.round((done / totalSteps) * 100)}% (${dist}, n=${n})`;
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+
+      lastBenchData = { rawRows, summary };
+      renderBenchmarkTable();
+      renderBenchmarkChart();
+
+      btnRun.disabled = false;
+      btnCsv.disabled = false;
+      progText.textContent = 'Hoàn tất 100% (90 cấu hình đo đạc).';
+    });
+
+    $('#ext-btn-export-csv').addEventListener('click', () => {
+      if (!lastBenchData) return;
+      const header = 'trial,dataset,n,tree,height,time_ms,comparisons,assignments,rotations,total_ops\n';
+      const body = lastBenchData.rawRows
+        .map((r) => `${r.trial},${r.dataset},${r.n},${r.tree},${r.height},${r.time_ms},${r.comparisons},${r.assignments},${r.rotations},${r.total_ops}`)
+        .join('\n');
+      const blob = new Blob([header + body], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `treelab_so_lieu_thuc_nghiem.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    ['#ext-chart-metric', '#ext-chart-dataset', '#ext-chart-scale', '#ext-chart-theory'].forEach((sel) => {
+      $(sel).addEventListener('change', () => {
+        if (lastBenchData) renderBenchmarkChart();
+      });
+    });
+
+    window.addEventListener('resize', () => {
+      if (!$('#ext-panel-bench').classList.contains('hidden') && lastBenchData) {
+        renderBenchmarkChart();
+      }
+    });
+  }
+
+  function renderBenchmarkTable() {
+    if (!lastBenchData) return;
+    const fmt = (o) =>
+      `h=${o.height.mean.toFixed(1)} | ${o.time.mean.toFixed(2)}±${o.time.std.toFixed(2)}ms | ${Math.round(o.ops.mean).toLocaleString('vi-VN')}`;
+
+    const rows = [];
+    for (const dist of ['random', 'sorted']) {
+      const label = dist === 'random' ? 'Ngẫu nhiên' : 'Đã sắp xếp';
+      for (const r of lastBenchData.summary[dist]) {
+        rows.push(`
+          <tr>
+            <td style="font-family:var(--font-sans);font-weight:700">${label}</td>
+            <td>${r.n.toLocaleString('vi-VN')}</td>
+            <td>${fmt(r.bst)}</td>
+            <td>${fmt(r.avl)}</td>
+            <td>${fmt(r.rbt)}</td>
+            <td>${fmt(r.splay)}</td>
+            <td>${Math.floor(Math.log2(r.n))}</td>
+          </tr>
+        `);
+      }
+    }
+    $('#ext-bench-body').innerHTML = rows.join('');
+  }
+
+  function renderBenchmarkChart() {
+    if (!lastBenchData) return;
+    const canvas = $('#ext-bench-canvas');
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(300, Math.round(rect.width * dpr));
+    canvas.height = Math.max(240, Math.round(rect.height * dpr));
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const W = rect.width;
+    const H = rect.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const metric = $('#ext-chart-metric').value;
+    const dist = $('#ext-chart-dataset').value;
+    const scale = $('#ext-chart-scale').value;
+    const showTheory = $('#ext-chart-theory').checked;
+
+    const data = lastBenchData.summary[dist];
+    if (!data || !data.length) return;
+
+    const pad = { top: 44, right: 30, bottom: 48, left: 74 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    const seriesMeta = [
+      { key: 'bst', label: 'BST thường', color: '#ef4444' },
+      { key: 'avl', label: 'Cây AVL', color: '#10b981' },
+      { key: 'rbt', label: 'Cây Đỏ-Đen (RBT)', color: '#111827' },
+      { key: 'splay', label: 'Cây Splay', color: '#3b82f6' }
+    ];
+
+    const transformY = (v) => (scale === 'log10' ? Math.log10(Math.max(0.01, v)) : v);
+
+    const maxN = data[data.length - 1].n;
+    const avlMax = data[data.length - 1].avl[metric].mean;
+    const fBase = (n) => (metric === 'height' ? Math.log2(n) : n * Math.log2(n));
+    const cFactor = avlMax / Math.max(1e-6, fBase(maxN));
+    const theoryPts = data.map((d) => ({
+      n: d.n,
+      val: metric === 'height' ? Math.log2(d.n) : cFactor * fBase(d.n)
+    }));
+
+    let maxVal = 0;
+    let minVal = scale === 'log10' ? Infinity : 0;
+
+    for (const d of data) {
+      for (const s of seriesMeta) {
+        const ty = transformY(d[s.key][metric].mean);
+        if (ty > maxVal) maxVal = ty;
+        if (ty < minVal) minVal = ty;
+      }
+    }
+    if (showTheory) {
+      for (const tp of theoryPts) {
+        const ty = transformY(tp.val);
+        if (ty > maxVal) maxVal = ty;
+        if (ty < minVal) minVal = ty;
+      }
+    }
+
+    if (scale === 'linear') {
+      minVal = 0;
+      maxVal = maxVal * 1.12 || 10;
+    } else {
+      minVal = Math.floor(minVal * 10) / 10;
+      maxVal = Math.ceil(maxVal * 10) / 10 + 0.2;
+    }
+
+    const xOf = (idx) => pad.left + (idx / Math.max(1, data.length - 1)) * plotW;
+    const yOf = (val) => {
+      const ty = transformY(val);
+      return pad.top + plotH - ((ty - minVal) / Math.max(1e-6, maxVal - minVal)) * plotH;
+    };
+
+    ctx.strokeStyle = '#e5e7eb';
+    ctx.lineWidth = 1;
+    ctx.font = '11px Consolas, monospace';
+    ctx.fillStyle = '#4b5563';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+
+    for (let t = 0; t <= 5; t++) {
+      const ratio = t / 5;
+      const yPos = pad.top + plotH - ratio * plotH;
+      const tVal = minVal + ratio * (maxVal - minVal);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, yPos);
+      ctx.lineTo(pad.left + plotW, yPos);
+      ctx.stroke();
+
+      const lbl = scale === 'log10'
+        ? `10^${tVal.toFixed(1)}`
+        : (tVal >= 1000 ? Math.round(tVal).toLocaleString('vi-VN') : tVal.toFixed(1));
+      ctx.fillText(lbl, pad.left - 8, yPos);
+    }
+
+    ctx.strokeStyle = '#374151';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, pad.top);
+    ctx.lineTo(pad.left, pad.top + plotH);
+    ctx.lineTo(pad.left + plotW, pad.top + plotH);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    data.forEach((d, idx) => {
+      ctx.fillText(d.n.toLocaleString('vi-VN'), xOf(idx), pad.top + plotH + 8);
+    });
+    ctx.font = '700 12px "Segoe UI", sans-serif';
+    ctx.fillText('Kích thước đầu vào (n)', pad.left + plotW / 2, pad.top + plotH + 26);
+
+    if (showTheory) {
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = '#8b5cf6';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      theoryPts.forEach((tp, idx) => {
+        const x = xOf(idx);
+        const y = yOf(tp.val);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const s of seriesMeta) {
+      ctx.strokeStyle = s.color;
+      ctx.fillStyle = s.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      data.forEach((d, idx) => {
+        const x = xOf(idx);
+        const y = yOf(d[s.key][metric].mean);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      data.forEach((d, idx) => {
+        ctx.beginPath();
+        ctx.arc(xOf(idx), yOf(d[s.key][metric].mean), 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    let legX = pad.left;
+    const legY = 16;
+    ctx.font = '700 12px "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    for (const s of seriesMeta) {
+      ctx.fillStyle = s.color;
+      ctx.fillRect(legX, legY - 5, 14, 10);
+      ctx.fillStyle = '#111827';
+      ctx.fillText(s.label, legX + 19, legY);
+      legX += ctx.measureText(s.label).width + 34;
+    }
+
+    if (showTheory) {
+      const tLabel = metric === 'height' ? 'Lý thuyết log₂(n)' : 'Lý thuyết c·n·log₂(n)';
+      ctx.strokeStyle = '#8b5cf6';
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(legX, legY);
+      ctx.lineTo(legX + 18, legY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#6d28d9';
+      ctx.fillText(tLabel, legX + 23, legY);
+    }
+  }
+
+  // -------------------- INIT --------------------
+  document.addEventListener('DOMContentLoaded', () => {
+    $$('.ext-tab').forEach((btn) => {
+      btn.addEventListener('click', () => switchExtView(btn.dataset.extView));
+    });
+    initTestAndGenerator();
+    initBenchmark();
+  });
+})();
