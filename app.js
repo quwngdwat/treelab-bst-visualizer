@@ -3294,12 +3294,13 @@
 
   document.addEventListener('DOMContentLoaded', init);
 })();
+
 /* =========================================================
-   TreeLab Extension Module (extra.js)
-   - Standalone BST, AVL, Red-Black (CLRS) & Splay Trees
-   - Deterministic Data Generator (Mulberry32 -> .txt)
-   - 8-Case Automated Correctness & Invariant Suite
-   - Controlled Benchmark (9 sizes x 5 trials) + Canvas Charts
+   TreeLab Extension Module
+   - 4 cấu trúc cây: BST, AVL, Đỏ-Đen (RBT), Splay
+   - Sinh dữ liệu tất định Mulberry32 (.txt)
+   - Bộ kiểm thử tự động 8 ca (so khớp với Oracle Set)
+   - Thực nghiệm 9 mức n x 5 lần chạy (không treo UI) + Đồ thị & CSV
    ========================================================= */
 
 (() => {
@@ -3308,7 +3309,12 @@
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
-  // -------------------- 1. MULBERRY32 PRNG --------------------
+  // Hàm tạm nghỉ 0ms để trình duyệt kịp cập nhật giao diện, tránh bị đơ khi chạy n = 20000
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  // -------------------- 1. BỘ SINH SỐ NGẪU NHIÊN MULBERRY32 --------------------
   function mulberry32(seed) {
     let a = seed >>> 0;
     return function () {
@@ -3338,6 +3344,8 @@
       }
       return arr;
     }
+
+    // Trộn ngẫu nhiên Fisher-Yates
     for (let i = n - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1));
       const tmp = arr[i];
@@ -3347,7 +3355,7 @@
     return arr;
   }
 
-  // -------------------- 2. 4 TREE IMPLEMENTATIONS --------------------
+  // -------------------- 2. CÀI ĐẶT 4 LOẠI CÂY & ĐO PHÉP TOÁN --------------------
   class InstrumentedTree {
     constructor(type) {
       this.type = type; // 'bst' | 'avl' | 'rbt' | 'splay'
@@ -3356,21 +3364,21 @@
       this.metrics = { comparisons: 0, assignments: 0, rotations: 0 };
     }
 
-    _node(val, color = 'RED') {
+    createNode(val, color = 'RED') {
       return { val, left: null, right: null, parent: null, height: 1, color };
     }
 
-    _updateH(n) {
+    updateHeight(n) {
       const lh = n.left ? n.left.height : 0;
       const rh = n.right ? n.right.height : 0;
       n.height = 1 + (lh > rh ? lh : rh);
     }
 
-    _bf(n) {
+    getBalance(n) {
       return (n.left ? n.left.height : 0) - (n.right ? n.right.height : 0);
     }
 
-    _rotRight(y) {
+    rotateRight(y) {
       this.metrics.rotations++;
       const x = y.left;
       const T2 = x.right;
@@ -3388,13 +3396,13 @@
 
       this.metrics.assignments += 4;
       if (this.type === 'avl') {
-        this._updateH(y);
-        this._updateH(x);
+        this.updateHeight(y);
+        this.updateHeight(x);
       }
       return x;
     }
 
-    _rotLeft(x) {
+    rotateLeft(x) {
       this.metrics.rotations++;
       const y = x.right;
       const T2 = y.left;
@@ -3412,13 +3420,13 @@
 
       this.metrics.assignments += 4;
       if (this.type === 'avl') {
-        this._updateH(x);
-        this._updateH(y);
+        this.updateHeight(x);
+        this.updateHeight(y);
       }
       return y;
     }
 
-    _transplant(u, v) {
+    transplant(u, v) {
       if (!u.parent) this.root = v;
       else if (u === u.parent.left) u.parent.left = v;
       else u.parent.right = v;
@@ -3426,35 +3434,38 @@
       this.metrics.assignments += 2;
     }
 
-    _splay(x) {
+    // Đưa nút x lên làm gốc (Splay: Zig, Zig-Zig, Zig-Zag)
+    splay(x) {
       while (x && x.parent) {
         const p = x.parent;
         const g = p.parent;
         if (!g) {
-          if (x === p.left) this._rotRight(p);
-          else this._rotLeft(p);
+          if (x === p.left) this.rotateRight(p);
+          else this.rotateLeft(p);
         } else if (x === p.left && p === g.left) {
-          this._rotRight(g);
-          this._rotRight(p);
+          this.rotateRight(g);
+          this.rotateRight(p);
         } else if (x === p.right && p === g.right) {
-          this._rotLeft(g);
-          this._rotLeft(p);
+          this.rotateLeft(g);
+          this.rotateLeft(p);
         } else if (x === p.right && p === g.left) {
-          this._rotLeft(p);
-          this._rotRight(g);
+          this.rotateLeft(p);
+          this.rotateRight(g);
         } else {
-          this._rotRight(p);
-          this._rotLeft(g);
+          this.rotateRight(p);
+          this.rotateLeft(g);
         }
       }
       this.root = x;
     }
 
-    _rbtInsertFixup(z) {
+    // Cân bằng lại màu Đỏ-Đen sau khi chèn
+    rbtInsertFixup(z) {
       while (z.parent && z.parent.color === 'RED') {
         const p = z.parent;
         const gp = p.parent;
         if (!gp) break;
+
         if (p === gp.left) {
           const y = gp.right;
           if (y && y.color === 'RED') {
@@ -3466,12 +3477,12 @@
           } else {
             if (z === p.right) {
               z = p;
-              this._rotLeft(z);
+              this.rotateLeft(z);
             }
             z.parent.color = 'BLACK';
             z.parent.parent.color = 'RED';
             this.metrics.assignments += 2;
-            this._rotRight(z.parent.parent);
+            this.rotateRight(z.parent.parent);
           }
         } else {
           const y = gp.left;
@@ -3484,19 +3495,20 @@
           } else {
             if (z === p.left) {
               z = p;
-              this._rotRight(z);
+              this.rotateRight(z);
             }
             z.parent.color = 'BLACK';
             z.parent.parent.color = 'RED';
             this.metrics.assignments += 2;
-            this._rotLeft(z.parent.parent);
+            this.rotateLeft(z.parent.parent);
           }
         }
       }
       if (this.root) this.root.color = 'BLACK';
     }
 
-    _rbtDeleteFixup(x, xParent) {
+    // Cân bằng lại màu Đỏ-Đen sau khi xóa
+    rbtDeleteFixup(x, xParent) {
       while (x !== this.root && (!x || x.color === 'BLACK')) {
         if (!xParent) break;
         if (x === xParent.left) {
@@ -3505,28 +3517,28 @@
           if (w.color === 'RED') {
             w.color = 'BLACK';
             xParent.color = 'RED';
-            this._rotLeft(xParent);
+            this.rotateLeft(xParent);
             w = xParent.right;
             if (!w) break;
           }
-          const lBlk = !w.left || w.left.color === 'BLACK';
-          const rBlk = !w.right || w.right.color === 'BLACK';
-          if (lBlk && rBlk) {
+          const leftBlack = !w.left || w.left.color === 'BLACK';
+          const rightBlack = !w.right || w.right.color === 'BLACK';
+          if (leftBlack && rightBlack) {
             w.color = 'RED';
             x = xParent;
             xParent = x.parent;
           } else {
-            if (rBlk) {
+            if (rightBlack) {
               if (w.left) w.left.color = 'BLACK';
               w.color = 'RED';
-              this._rotRight(w);
+              this.rotateRight(w);
               w = xParent.right;
             }
             if (w) {
               w.color = xParent.color;
               xParent.color = 'BLACK';
               if (w.right) w.right.color = 'BLACK';
-              this._rotLeft(xParent);
+              this.rotateLeft(xParent);
             }
             x = this.root;
             xParent = null;
@@ -3537,28 +3549,28 @@
           if (w.color === 'RED') {
             w.color = 'BLACK';
             xParent.color = 'RED';
-            this._rotRight(xParent);
+            this.rotateRight(xParent);
             w = xParent.left;
             if (!w) break;
           }
-          const lBlk = !w.left || w.left.color === 'BLACK';
-          const rBlk = !w.right || w.right.color === 'BLACK';
-          if (lBlk && rBlk) {
+          const leftBlack = !w.left || w.left.color === 'BLACK';
+          const rightBlack = !w.right || w.right.color === 'BLACK';
+          if (leftBlack && rightBlack) {
             w.color = 'RED';
             x = xParent;
             xParent = x.parent;
           } else {
-            if (lBlk) {
+            if (leftBlack) {
               if (w.right) w.right.color = 'BLACK';
               w.color = 'RED';
-              this._rotLeft(w);
+              this.rotateLeft(w);
               w = xParent.left;
             }
             if (w) {
               w.color = xParent.color;
               xParent.color = 'BLACK';
               if (w.left) w.left.color = 'BLACK';
-              this._rotRight(xParent);
+              this.rotateRight(xParent);
             }
             x = this.root;
             xParent = null;
@@ -3570,7 +3582,7 @@
 
     insert(val) {
       if (!this.root) {
-        this.root = this._node(val, 'BLACK');
+        this.root = this.createNode(val, 'BLACK');
         this.size = 1;
         this.metrics.assignments++;
         return true;
@@ -3581,12 +3593,12 @@
       while (curr) {
         this.metrics.comparisons++;
         if (val === curr.val) {
-          if (this.type === 'splay') this._splay(curr);
+          if (this.type === 'splay') this.splay(curr);
           return false;
         }
         if (val < curr.val) {
           if (!curr.left) {
-            added = this._node(val, 'RED');
+            added = this.createNode(val, 'RED');
             added.parent = curr;
             curr.left = added;
             this.metrics.assignments += 2;
@@ -3596,7 +3608,7 @@
           curr = curr.left;
         } else {
           if (!curr.right) {
-            added = this._node(val, 'RED');
+            added = this.createNode(val, 'RED');
             added.parent = curr;
             curr.right = added;
             this.metrics.assignments += 2;
@@ -3608,28 +3620,29 @@
       }
 
       if (this.type === 'rbt') {
-        this._rbtInsertFixup(added);
+        this.rbtInsertFixup(added);
         return true;
       }
       if (this.type === 'splay') {
-        this._splay(added);
+        this.splay(added);
         return true;
       }
 
+      // Cập nhật chiều cao và cân bằng AVL (nếu chọn AVL)
       let anc = added.parent;
       while (anc) {
         const oldH = anc.height;
-        this._updateH(anc);
+        this.updateHeight(anc);
         this.metrics.assignments++;
         if (this.type === 'avl') {
-          const bf = this._bf(anc);
+          const bf = this.getBalance(anc);
           if (bf > 1) {
-            if (this._bf(anc.left) < 0) this._rotLeft(anc.left);
-            this._rotRight(anc);
+            if (this.getBalance(anc.left) < 0) this.rotateLeft(anc.left);
+            this.rotateRight(anc);
             break;
           } else if (bf < -1) {
-            if (this._bf(anc.right) > 0) this._rotRight(anc.right);
-            this._rotLeft(anc);
+            if (this.getBalance(anc.right) > 0) this.rotateRight(anc.right);
+            this.rotateLeft(anc);
             break;
           }
         }
@@ -3646,12 +3659,12 @@
         last = curr;
         this.metrics.comparisons++;
         if (val === curr.val) {
-          if (this.type === 'splay') this._splay(curr);
+          if (this.type === 'splay') this.splay(curr);
           return true;
         }
         curr = val < curr.val ? curr.left : curr.right;
       }
-      if (this.type === 'splay' && last) this._splay(last);
+      if (this.type === 'splay' && last) this.splay(last);
       return false;
     }
 
@@ -3667,24 +3680,24 @@
           if (val === curr.val) break;
           curr = val < curr.val ? curr.left : curr.right;
         }
-        if (last) this._splay(last);
+        if (last) this.splay(last);
         if (!this.root || this.root.val !== val) return false;
 
-        const L = this.root.left;
-        const R = this.root.right;
+        const leftSub = this.root.left;
+        const rightSub = this.root.right;
         this.size--;
-        if (!L) {
-          this.root = R;
-          if (R) R.parent = null;
+        if (!leftSub) {
+          this.root = rightSub;
+          if (rightSub) rightSub.parent = null;
         } else {
-          L.parent = null;
-          this.root = L;
-          let maxL = L;
-          while (maxL.right) maxL = maxL.right;
-          this._splay(maxL);
-          maxL.right = R;
-          if (R) R.parent = maxL;
-          this.root = maxL;
+          leftSub.parent = null;
+          this.root = leftSub;
+          let maxLeft = leftSub;
+          while (maxLeft.right) maxLeft = maxLeft.right;
+          this.splay(maxLeft);
+          maxLeft.right = rightSub;
+          if (rightSub) rightSub.parent = maxLeft;
+          this.root = maxLeft;
         }
         return true;
       }
@@ -3705,11 +3718,11 @@
       if (!curr.left) {
         x = curr.right;
         xParent = curr.parent;
-        this._transplant(curr, curr.right);
+        this.transplant(curr, curr.right);
       } else if (!curr.right) {
         x = curr.left;
         xParent = curr.parent;
-        this._transplant(curr, curr.left);
+        this.transplant(curr, curr.left);
       } else {
         y = curr.right;
         while (y.left) y = y.left;
@@ -3721,11 +3734,11 @@
         } else {
           xParent = y.parent;
           heightStart = y.parent;
-          this._transplant(y, y.right);
+          this.transplant(y, y.right);
           y.right = curr.right;
           if (y.right) y.right.parent = y;
         }
-        this._transplant(curr, y);
+        this.transplant(curr, y);
         y.left = curr.left;
         if (y.left) y.left.parent = y;
         y.color = curr.color;
@@ -3735,23 +3748,24 @@
       if (this.type === 'avl') {
         let anc = heightStart;
         while (anc) {
-          this._updateH(anc);
-          const bf = this._bf(anc);
+          this.updateHeight(anc);
+          const bf = this.getBalance(anc);
           if (bf > 1) {
-            if (this._bf(anc.left) < 0) this._rotLeft(anc.left);
-            anc = this._rotRight(anc);
+            if (this.getBalance(anc.left) < 0) this.rotateLeft(anc.left);
+            anc = this.rotateRight(anc);
           } else if (bf < -1) {
-            if (this._bf(anc.right) > 0) this._rotRight(anc.right);
-            anc = this._rotLeft(anc);
+            if (this.getBalance(anc.right) > 0) this.rotateRight(anc.right);
+            anc = this.rotateLeft(anc);
           }
           anc = anc.parent;
         }
       } else if (this.type === 'rbt' && yOrigColor === 'BLACK') {
-        this._rbtDeleteFixup(x, xParent);
+        this.rbtDeleteFixup(x, xParent);
       }
       return true;
     }
 
+    // Duyệt Inorder không đệ quy (tránh tràn stack khi cây cao 20.000)
     inorder() {
       const res = [];
       const stack = [];
@@ -3768,6 +3782,7 @@
       return res;
     }
 
+    // Tính chiều cao cây không đệ quy
     height() {
       if (!this.root) return 0;
       let maxH = 0;
@@ -3781,6 +3796,7 @@
       return maxH;
     }
 
+    // Kiểm tra bất biến cấu trúc của từng loại cây
     verifyInvariants() {
       const arr = this.inorder();
       if (arr.length !== this.size) return false;
@@ -3825,7 +3841,7 @@
     }
   }
 
-  // -------------------- 3. TAB SWITCHING --------------------
+  // -------------------- 3. CHUYỂN TAB GIAO DIỆN --------------------
   let lastBenchData = null;
 
   function switchExtView(target) {
@@ -3855,7 +3871,7 @@
     }
   }
 
-  // -------------------- 4. DATA GENERATOR & TEST SUITE --------------------
+  // -------------------- 4. SINH BỘ TEST & KIỂM THỬ TỰ ĐỘNG --------------------
   function initTestAndGenerator() {
     $('#ext-btn-download-txt').addEventListener('click', () => {
       const seed = Number($('#ext-gen-seed').value) || 20260707;
@@ -3987,12 +4003,12 @@
       const sumEl = $('#ext-test-summary');
       sumEl.className = `ext-summary ${allPass ? 'pass' : 'fail'}`;
       sumEl.textContent = allPass
-        ? 'ĐẠT 100% (8/8 ca kiểm thử): Cả 4 cấu trúc BST, AVL, Đỏ-Đen và Splay đều khớp hoàn toàn với Oracle Set và thỏa mãn mọi bất biến!'
+        ? 'ĐẠT 100% (8/8 ca kiểm thử): Cả 4 cấu trúc BST, AVL, Đỏ-Đen và Splay đều khớp hoàn toàn với Oracle Set!'
         : 'CÓ LỖI: Một số ca kiểm thử chưa đạt.';
     });
   }
 
-  // -------------------- 5. BENCHMARK & CHARTS --------------------
+  // -------------------- 5. THỰC NGHIỆM & VẼ ĐỒ THỊ --------------------
   function meanAndStd(arr) {
     const n = arr.length;
     const mean = arr.reduce((s, v) => s + v, 0) / n;
@@ -4016,7 +4032,7 @@
 
       const rawRows = [];
       const summary = { random: [], sorted: [] };
-      const totalSteps = datasets.length * sizes.length;
+      const totalSteps = datasets.length * sizes.length * trials;
       let done = 0;
 
       for (const dist of datasets) {
@@ -4058,7 +4074,14 @@
                 rotations: tree.metrics.rotations,
                 total_ops: totalOps
               });
+
+              // Nhường trình duyệt nghỉ 0ms sau mỗi cây lớn để tuyệt đối không bị treo UI
+              if (n >= 5000) await sleep(0);
             }
+
+            done++;
+            progText.textContent = `Đang đo: ${Math.round((done / totalSteps) * 100)}% (${dist}, n=${n.toLocaleString('vi-VN')}, lần ${tr}/${trials})`;
+            await sleep(0);
           }
 
           const row = { n };
@@ -4070,10 +4093,6 @@
             };
           }
           summary[dist].push(row);
-
-          done++;
-          progText.textContent = `Đang đo: ${Math.round((done / totalSteps) * 100)}% (${dist}, n=${n})`;
-          await new Promise((r) => setTimeout(r, 0));
         }
       }
 
@@ -4083,7 +4102,7 @@
 
       btnRun.disabled = false;
       btnCsv.disabled = false;
-      progText.textContent = 'Hoàn tất 100% (90 cấu hình đo đạc).';
+      progText.textContent = `Hoàn tất 100% (${rawRows.length} lượt đo đạc). Có thể bấm "Xuất số liệu thô (.CSV)" để vẽ đồ thị PNG.`;
     });
 
     $('#ext-btn-export-csv').addEventListener('click', () => {
@@ -4096,7 +4115,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `treelab_so_lieu_thuc_nghiem.csv`;
+      a.download = 'treelab_so_lieu_thuc_nghiem.csv';
       a.click();
       URL.revokeObjectURL(url);
     });
@@ -4284,7 +4303,6 @@
       });
       ctx.stroke();
 
-      // Điểm dữ liệu là ô vuông có viền, đúng chất pixel
       data.forEach((d, idx) => {
         const x = Math.round(xOf(idx)) - 5;
         const y = Math.round(yOf(d[s.key][metric].mean)) - 5;
@@ -4339,7 +4357,7 @@
     }
   }
 
-  // -------------------- INIT --------------------
+  // -------------------- KHỞI TẠO --------------------
   document.addEventListener('DOMContentLoaded', () => {
     $$('.ext-tab').forEach((btn) => {
       btn.addEventListener('click', () => switchExtView(btn.dataset.extView));
