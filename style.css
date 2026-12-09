@@ -983,7 +983,7 @@ button {
   content: "";
   position: absolute;
   right: 0;
-  bottom: 100%;
+  bottom: calc(100% + 5px);
   width: min(44vw, 500px);
   height: 10px;
   pointer-events: none;
