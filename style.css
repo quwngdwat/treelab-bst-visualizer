@@ -978,26 +978,6 @@ button {
   z-index: var(--z-topbar);
 }
 
-#playback-bar::before {
-  /* dải khối màu như góc dưới bên phải trong mẫu */
-  content: "";
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 5px);
-  width: min(44vw, 500px);
-  height: 10px;
-  pointer-events: none;
-  background: linear-gradient(
-    to right,
-    var(--yellow) 0 14%,
-    var(--ink) 14% 42%,
-    var(--pink) 42% 48%,
-    var(--cream) 48% 80%,
-    var(--blue) 80% 100%
-  );
-  border-top: 3px solid var(--ink);
-}
-
 .pb-left, .pb-center, .pb-right {
   display: flex;
   align-items: center;
@@ -1472,9 +1452,6 @@ input[type="range"]::-moz-range-thumb {
     bottom: calc(100% + 6px);
     transform: none;
     max-width: calc(100vw - 56px);
-  }
-  #playback-bar::before {
-    display: none;
   }
 }
 
