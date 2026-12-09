@@ -1141,10 +1141,10 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .ext-card h2 {
-  font-family: var(--font-ui);
-  font-size: 22px;
+  font-family: var(--font-text);
+  font-size: 28px;
   font-weight: 400;
-  line-height: 1.35;
+  line-height: 1.25;
   margin-bottom: 8px;
 }
 
@@ -1200,6 +1200,9 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .ext-btn {
+  font-family: var(--font-text);
+  font-size: 20px;
+  letter-spacing: 0.03em;
   height: 36px;
   padding: 0 14px;
 }
@@ -1270,19 +1273,19 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .ext-cell-strong {
-  font-family: var(--font-ui);
+  font-family: var(--font-text);
   font-weight: 400;
-  font-size: 16px;
-  letter-spacing: 0.03em;
+  font-size: 22px;
+  letter-spacing: 0.02em;
 }
 
 .ext-table th {
   background: var(--ink);
   color: var(--cream);
-  font-family: var(--font-ui);
+  font-family: var(--font-text);
   font-weight: 400;
-  font-size: 16px;
-  letter-spacing: 0.06em;
+  font-size: 20px;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
@@ -1292,9 +1295,9 @@ input[type="range"]::-moz-range-thumb {
 
 .ext-badge-pass,
 .ext-badge-fail {
-  font-family: var(--font-ui);
-  font-size: 16px;
-  padding: 2px 6px;
+  font-family: var(--font-text);
+  font-size: 20px;
+  padding: 1px 8px;
   border: 2px solid var(--ink);
 }
 
