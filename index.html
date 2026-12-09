@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TreeLab</title>
+  <link rel="stylesheet" href="style.css" />
+  <script defer src="sfx.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body data-theme="orange">
+  <!-- TOP BAR -->
+  <header id="topbar">
+    <div class="topbar-left">
+      <div class="brand" title="TreeLab Visualizer">
+        <span class="brand-main">TREE</span><span class="brand-accent">LAB</span>
+      </div>
+      <span class="topbar-sep">/</span>
+      <button class="ext-tab active" data-ext-view="viz" data-i18n="tabViz">Trực quan hóa</button>
+      <button class="ext-tab" data-ext-view="test" data-i18n="tabTest">Kiểm thử &amp; Bộ test</button>
+      <button class="ext-tab" data-ext-view="bench" data-i18n="tabBench">Thực nghiệm &amp; Đồ thị</button>
+      <span class="topbar-sep">/</span>
+      <div class="mode-switcher" role="tablist" aria-label="Tree Mode">
+        <button id="mode-bst" data-sfx="toggle" class="mode-btn active" data-mode="bst" role="tab" aria-selected="true">BST</button>
+        <button id="mode-avl" data-sfx="toggle" class="mode-btn" data-mode="avl" role="tab" aria-selected="false">AVL</button>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="theme-swatches" aria-label="Theme Colors">
+        <button data-sfx="toggle" class="swatch active" data-theme="orange" style="--swatch:#ff5f2e" title="Orange"></button>
+        <button data-sfx="toggle" class="swatch" data-theme="lilac" style="--swatch:#e99cfb" title="Lilac"></button>
+        <button data-sfx="toggle" class="swatch" data-theme="blue" style="--swatch:#2036d6" title="Blue"></button>
+        <button data-sfx="toggle" class="swatch" data-theme="cyan" style="--swatch:#00cfcb" title="Cyan"></button>
+        <button data-sfx="toggle" class="swatch" data-theme="white" style="--swatch:#ffffff" title="White"></button>
+      </div>
+      <button id="btn-sfx" class="topbar-btn" aria-pressed="true" title="Sound effects (M)">SFX ON</button>
+      <button id="btn-lang" class="topbar-btn" title="Switch Language">VI</button>
+      <button id="btn-reset-view" class="topbar-btn" data-i18n="resetView">Đặt lại góc nhìn</button>
+    </div>
+  </header>
+
+  <!-- MAIN CANVAS AREA -->
+  <main id="viz-container">
+    <!-- NON-OVERLAPPING TOP HUD (BANNERS + ZOOM) -->
+    <div id="viz-hud-top">
+      <div id="viz-hud-bars">
+        <!-- LARGE DATASET / BENCHMARK BANNER -->
+        <div id="stats-banner" class="hidden">
+          <span class="stats-badge" data-i18n="largeModeBadge">CHẾ ĐỘ DỮ LIỆU LỚN</span>
+          <span id="stats-text"></span>
+        </div>
+
+        <!-- SLIDING WINDOW STEP BAR (LARGE MODE, MAX 10 STEPS) -->
+        <div id="step-window-bar" class="hidden">
+          <span id="step-window-label" data-i18n="stepWindowLabel">Cửa sổ 10 bước:</span>
+          <div id="step-window-chips"></div>
+        </div>
+
+        <!-- TRAVERSAL OUTPUT BANNER -->
+        <div id="traversal-bar" class="hidden">
+          <span id="traversal-label"></span>
+          <div id="traversal-values"></div>
+        </div>
+      </div>
+
+      <div id="zoom-indicator" aria-label="Zoom level">100%</div>
+    </div>
+
+    <!-- LOADING OVERLAY FOR LARGE FILES -->
+    <div id="loading-overlay" class="hidden">
+      <div class="loading-box">
+        <div class="spinner"></div>
+        <div id="loading-text">Đang đọc và nạp dữ liệu...</div>
+      </div>
+    </div>
+
+    <!-- SVG RENDERER (SMALL / MEDIUM TREES) -->
+    <svg id="viz-svg" xmlns="http://www.w3.org/2000/svg">
+      <g id="viewport-group">
+        <g id="edges-layer"></g>
+        <g id="nodes-layer"></g>
+      </g>
+    </svg>
+
+    <!-- HIGH-PERFORMANCE CANVAS RENDERER (FULL TREE FOR LARGE DATA) -->
+    <canvas id="viz-canvas" class="hidden"></canvas>
+
+    <div id="empty-hint" class="hidden" data-i18n="emptyHint">
+      Cây đang rỗng. Chọn "Tạo cây" hoặc "Chèn" ở góc dưới trái.
+    </div>
+
+    <div id="toast" class="hidden" role="alert"></div>
+
+    <!-- HIDDEN FILE INPUT FOR RAW DATA -->
+    <input type="file" id="raw-file-input" accept=".txt,.csv,.dat" class="hidden" />
+
+    <!-- BOTTOM-LEFT ACTION DRAWER -->
+    <aside id="actions-drawer" class="open">
+      <button id="actions-toggle" class="drawer-toggle" data-sfx="toggle" title="Toggle Actions">
+        <span class="arrow">&#9664;</span>
+      </button>
+
+      <div id="actions-menu">
+        <!-- CREATE -->
+        <div class="action-item" data-action="create">
+          <button class="action-btn" data-i18n="actCreate">Tạo cây</button>
+          <div class="action-sub">
+            <button class="sub-btn" id="btn-create-empty" data-i18n="subEmpty">Rỗng</button>
+            <button class="sub-btn" id="btn-create-random" data-i18n="subRandom">Ngẫu nhiên</button>
+            <button class="sub-btn" id="btn-create-balanced" data-i18n="subBalanced">Cân bằng</button>
+            <button class="sub-btn" id="btn-create-skewed" data-i18n="subSkewed">Lệch</button>
+            <span class="sub-divider"></span>
+            <input type="text" id="input-create-custom" class="sub-input wide" placeholder="15, 6, 23, 4, 7, 71" aria-label="Custom tree values" />
+            <button class="sub-btn go-btn" id="btn-create-custom" data-i18n="go">Chạy</button>
+            <span class="sub-divider"></span>
+            <button class="sub-btn file-btn" id="btn-import-file" data-i18n="subImportFile">Nạp file .txt</button>
+          </div>
+        </div>
+
+        <!-- SEARCH -->
+        <div class="action-item" data-action="search">
+          <button class="action-btn" data-i18n="actSearch">Tìm kiếm</button>
+          <div class="action-sub">
+            <span class="sub-label">v =</span>
+            <input type="number" id="input-search" class="sub-input" placeholder="23" aria-label="Search value" />
+            <button class="sub-btn go-btn" id="btn-search-go" data-i18n="go">Chạy</button>
+            <span class="sub-divider"></span>
+            <button class="sub-btn" id="btn-search-min" data-i18n="subMin">Tìm Min</button>
+            <button class="sub-btn" id="btn-search-max" data-i18n="subMax">Tìm Max</button>
+          </div>
+        </div>
+
+        <!-- INSERT -->
+        <div class="action-item" data-action="insert">
+          <button class="action-btn" data-i18n="actInsert">Chèn</button>
+          <div class="action-sub">
+            <span class="sub-label">v =</span>
+            <input type="text" id="input-insert" class="sub-input wide" placeholder="42 hoặc 10, 20" aria-label="Insert values" />
+            <button class="sub-btn go-btn" id="btn-insert-go" data-i18n="go">Chạy</button>
+          </div>
+        </div>
+
+        <!-- REMOVE -->
+        <div class="action-item" data-action="remove">
+          <button class="action-btn" data-i18n="actRemove">Xóa</button>
+          <div class="action-sub">
+            <span class="sub-label">v =</span>
+            <input type="number" id="input-remove" class="sub-input" placeholder="15" aria-label="Remove value" />
+            <button class="sub-btn go-btn" id="btn-remove-go" data-i18n="go">Chạy</button>
+          </div>
+        </div>
+
+        <!-- PRED / SUCC -->
+        <div class="action-item" data-action="predsucc">
+          <button class="action-btn" data-i18n="actPredSucc">Tiền / Hậu</button>
+          <div class="action-sub">
+            <span class="sub-label">v =</span>
+            <input type="number" id="input-predsucc" class="sub-input" placeholder="15" aria-label="Predecessor or successor value" />
+            <button class="sub-btn go-btn" id="btn-pred-go" data-i18n="subPred">Tiền nhiệm</button>
+            <button class="sub-btn go-btn" id="btn-succ-go" data-i18n="subSucc">Hậu nhiệm</button>
+          </div>
+        </div>
+
+        <!-- TRAVERSE -->
+        <div class="action-item" data-action="traverse">
+          <button class="action-btn" data-i18n="actTraverse">Duyệt cây</button>
+          <div class="action-sub">
+            <button class="sub-btn go-btn" id="btn-trav-in">Inorder (LNR)</button>
+            <button class="sub-btn go-btn" id="btn-trav-pre">Preorder (NLR)</button>
+            <button class="sub-btn go-btn" id="btn-trav-post">Postorder (LRN)</button>
+            <button class="sub-btn go-btn" id="btn-trav-level">Level-order (BFS)</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- BOTTOM-RIGHT STATUS & PSEUDOCODE PANELS -->
+    <aside id="right-panels">
+      <div id="status-wrapper" class="right-panel open">
+        <button id="status-toggle" class="panel-toggle" data-sfx="toggle" title="Toggle Status">
+          <span class="arrow">&#9654;</span>
+        </button>
+        <div id="status-panel" class="panel-body">
+          <div id="status-text" data-i18n="readyStatus">Sẵn sàng. Hãy chọn một thao tác ở menu bên trái.</div>
+        </div>
+      </div>
+
+      <div id="codetrace-wrapper" class="right-panel open">
+        <button id="codetrace-toggle" class="panel-toggle" data-sfx="toggle" title="Toggle Pseudocode">
+          <span class="arrow">&#9654;</span>
+        </button>
+        <div id="codetrace-panel" class="panel-body">
+          <pre id="codetrace-lines"></pre>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- PANEL KIỂM THỬ & BỘ TEST -->
+  <section id="ext-panel-test" class="ext-workspace hidden">
+    <div class="ext-container">
+      <div class="ext-card">
+        <h2>1. Bộ sinh dữ liệu thực nghiệm tất định (Mulberry32)</h2>
+        <p class="ext-sub">Xuất tệp <code>.txt</code> chuẩn định dạng (Dòng 1: <code>n</code>; Dòng 2: <code>n</code> số nguyên cách nhau bởi dấu cách).</p>
+        <div class="ext-row">
+          <label>Seed: <input type="number" id="ext-gen-seed" class="ext-input" value="20260707" /></label>
+          <label>Kích thước n:
+            <select id="ext-gen-n" class="ext-select">
+              <option value="20">20</option>
+              <option value="100">100</option>
+              <option value="500">500</option>
+              <option value="1000" selected>1.000</option>
+              <option value="5000">5.000</option>
+              <option value="10000">10.000</option>
+              <option value="20000">20.000</option>
+            </select>
+          </label>
+          <label>Kiểu dữ liệu:
+            <select id="ext-gen-dist" class="ext-select">
+              <option value="random">Ngẫu nhiên (random)</option>
+              <option value="sorted">Đã sắp xếp tăng dần (sorted)</option>
+              <option value="reverse">Giảm dần (reverse)</option>
+              <option value="nearly_sorted">Gần có thứ tự (nearly_sorted)</option>
+            </select>
+          </label>
+          <button id="ext-btn-download-txt" class="ext-btn primary">Tải tệp bộ test (.txt)</button>
+          <button id="ext-btn-load-viz" class="ext-btn dark">Nạp sang Trực quan hóa</button>
+        </div>
+        <pre id="ext-gen-preview" class="ext-code">Nhấn "Tải tệp bộ test (.txt)" để xuất file dữ liệu thô.</pre>
+      </div>
+
+      <div class="ext-card">
+        <div class="ext-header">
+          <div>
+            <h2>2. Kiểm thử tính đúng &amp; Bất biến cấu trúc (BST, AVL, Đỏ-Đen, Splay)</h2>
+            <p class="ext-sub">Đối chiếu kết quả duyệt Inorder, Tìm kiếm, Xóa của cả 4 cấu trúc cây với <code>Set</code> chuẩn qua 8 ca kiểm thử.</p>
+          </div>
+          <button id="ext-btn-run-tests" class="ext-btn primary">Chạy 8 ca kiểm thử</button>
+        </div>
+        <div id="ext-test-summary" class="ext-summary">Nhấn "Chạy 8 ca kiểm thử" để kiểm tra.</div>
+        <div class="ext-table-wrap">
+          <table class="ext-table">
+            <thead>
+              <tr>
+                <th>STT</th>
+                <th>Tên ca kiểm thử</th>
+                <th>Số thao tác</th>
+                <th>BST</th>
+                <th>AVL</th>
+                <th>Đỏ-Đen</th>
+                <th>Splay</th>
+                <th>Kết quả</th>
+              </tr>
+            </thead>
+            <tbody id="ext-test-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PANEL THỰC NGHIỆM & ĐỒ THỊ -->
+  <section id="ext-panel-bench" class="ext-workspace hidden">
+    <div class="ext-container">
+      <div class="ext-card">
+        <div class="ext-header">
+          <div>
+            <h2>Thực nghiệm &amp; Đối chiếu đường lý thuyết (9 mức n &times; 5 lần chạy)</h2>
+            <p class="ext-sub">Đo đồng thời chiều cao cây, thời gian thực thi (ms) và số phép toán cơ bản trên dữ liệu Ngẫu nhiên và Đã sắp xếp.</p>
+          </div>
+          <div class="ext-row">
+            <label>Số lần lặp/mức:
+              <select id="ext-bench-trials" class="ext-select">
+                <option value="3">3 lần</option>
+                <option value="5" selected>5 lần</option>
+                <option value="10">10 lần</option>
+              </select>
+            </label>
+            <button id="ext-btn-run-bench" class="ext-btn primary">Chạy thực nghiệm</button>
+            <button id="ext-btn-export-csv" class="ext-btn dark" disabled>Xuất số liệu thô (.CSV)</button>
+          </div>
+        </div>
+        <div id="ext-bench-status" class="ext-summary">Chưa chạy thực nghiệm.</div>
+
+        <div class="ext-row">
+          <label>Đại lượng:
+            <select id="ext-chart-metric" class="ext-select">
+              <option value="height" selected>Chiều cao cây (h) vs log₂(n)</option>
+              <option value="time">Thời gian thực thi (ms)</option>
+              <option value="ops">Số phép toán cơ bản (So sánh + Gán + Xoay)</option>
+            </select>
+          </label>
+          <label>Dữ liệu:
+            <select id="ext-chart-dataset" class="ext-select">
+              <option value="random" selected>Ngẫu nhiên (Random)</option>
+              <option value="sorted">Đã sắp xếp (Sorted — Xấu nhất BST)</option>
+            </select>
+          </label>
+          <label>Thang trục Y:
+            <select id="ext-chart-scale" class="ext-select">
+              <option value="linear" selected>Tuyến tính (Linear)</option>
+              <option value="log10">Logarit (log₁₀)</option>
+            </select>
+          </label>
+          <label><input type="checkbox" id="ext-chart-theory" checked /> Vẽ chồng đường lý thuyết</label>
+        </div>
+
+        <div class="ext-chart-box">
+          <canvas id="ext-bench-canvas"></canvas>
+        </div>
+
+        <div class="ext-table-wrap" style="margin-top: 14px;">
+          <table class="ext-table">
+            <thead>
+              <tr>
+                <th>Dữ liệu</th>
+                <th>Kích thước n</th>
+                <th>BST (h / ms / Phép toán)</th>
+                <th>AVL (h / ms / Phép toán)</th>
+                <th>Đỏ-Đen (h / ms / Phép toán)</th>
+                <th>Splay (h / ms / Phép toán)</th>
+                <th>&lfloor;log₂(n)&rfloor;</th>
+              </tr>
+            </thead>
+            <tbody id="ext-bench-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BOTTOM PLAYBACK BAR -->
+  <footer id="playback-bar">
+    <div class="pb-left">
+      <label for="speed-slider" class="pb-label" data-i18n="speed">Tốc độ</label>
+      <input type="range" id="speed-slider" min="0.25" max="3" step="0.25" value="1" />
+      <span id="speed-val">1.0x</span>
+    </div>
+
+    <div class="pb-center">
+      <button id="pb-first" class="pb-btn" title="First Step">|&laquo;</button>
+      <button id="pb-prev" class="pb-btn" title="Step Backward">&lsaquo;|</button>
+      <button id="pb-play" class="pb-btn pb-play-btn" title="Play / Pause" data-state="play"></button>
+      <button id="pb-next" class="pb-btn" title="Step Forward">|&rsaquo;</button>
+      <button id="pb-last" class="pb-btn" title="Last Step">&raquo;|</button>
+    </div>
+
+    <div class="pb-right">
+      <input type="range" id="timeline-slider" min="0" max="0" value="0" aria-label="Timeline step" />
+      <span id="step-counter">0 / 0</span>
+    </div>
+  </footer>
+</body>
+</html>
