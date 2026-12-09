@@ -930,6 +930,10 @@ button {
   line-height: 1.15;
 }
 
+#status-panel::before {
+  margin: -7px -10px 7px;
+}
+
 #codetrace-panel {
   background: var(--cream);
   max-height: 170px;
