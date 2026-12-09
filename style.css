@@ -663,7 +663,8 @@ button {
 }
 
 .tree-node text.node-val {
-  font-family: var(--font-ui);
+  font-family: var(--font-text);
+  font-weight: 400;
   fill: var(--ink);
   text-anchor: middle;
   dominant-baseline: central;

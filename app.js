@@ -37,12 +37,12 @@
     ctx.closePath();
   }
 
-  // Tiny5 chỉ nét nhất ở cỡ chữ bội của 8px; số dài (>= 4 ký tự) chuyển sang VT323 hẹp để vừa ô.
+  // Dùng VT323 cho số trong nút cây để nét dày, cao và dễ đọc ở mọi độ dài.
   function nodeFont(len, r) {
-    const inner = r * 1.6;
-    if (len <= 2) return { family: 'Tiny5, monospace', size: r >= 20 ? 24 : r >= 14 ? 16 : 8 };
-    if (len === 3) return { family: 'Tiny5, monospace', size: r >= 14 ? 16 : 8 };
-    return { family: 'VT323, monospace', size: Math.max(9, Math.min(22, Math.floor(inner / (len * 0.4)))) };
+    const inner = r * 1.65;
+    if (len <= 2) return { family: 'VT323, monospace', size: Math.max(12, Math.round(r * 1.38)) };
+    if (len === 3) return { family: 'VT323, monospace', size: Math.max(11, Math.round(r * 1.15)) };
+    return { family: 'VT323, monospace', size: Math.max(10, Math.min(24, Math.floor(inner / (len * 0.42)))) };
   }
 
   // -------------------- I18N DICTIONARY --------------------
@@ -822,7 +822,7 @@
         } else if (st === 'active' || st === 'found' || st === 'danger') {
           // Nhãn giá trị nổi phía trên nút đang xét khi xem toàn cảnh
           const label = String(n.val);
-          ctx.font = '16px Tiny5, monospace';
+          ctx.font = '18px VT323, monospace';
           const tw = ctx.measureText(label).width;
           const bx = Math.round(px - tw / 2 - 6);
           const by = Math.round(py - r - 26);
