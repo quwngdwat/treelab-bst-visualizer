@@ -36,3 +36,28 @@
 ### 4. Giao diện & Tiện ích
 - 5 giao diện màu 8-bit: **Cam**, **Tím nhạt**, **Xanh dương**, **Cyan**, **Trắng**.
 - Chuyển đổi ngôn ngữ **Tiếng Việt (VI)** / **English (EN)** và bật/tắt **SFX** (phím tắt `M`).
+
+---
+
+## Hướng dẫn tái tạo bộ test & đồ thị (Phục vụ chấm bài)
+
+### 1. Sinh bộ test (`tests/`)
+Bộ dữ liệu kiểm thử được sinh tất định bằng thuật toán **Mulberry32** với seed cố định `20260707` qua script `generate_tests.js`:
+```bash
+node generate_tests.js
+```
+- **Kích thước (`n`):** 9 mức gồm `100, 250, 500, 1000, 2500, 5000, 10000, 15000, 20000`.
+- **Số lượng:** Mỗi mức gồm 5 tệp (`random_1`, `random_2`, `random_3`, `sorted_asc_4`, `sorted_desc_5`), tổng cộng 45 tệp trong thư mục `tests/`.
+- **Định dạng mỗi tệp `.txt`:**
+  - Dòng 1: số nguyên `n` (số lượng khóa).
+  - Dòng 2: `n` số nguyên dương cách nhau bởi dấu cách (` `).
+
+### 2. Xuất đồ thị từ số liệu thô (`treelab_so_lieu_thuc_nghiem.csv`)
+1. Mở tệp `export_charts.html` bằng trình duyệt.
+2. Chọn tệp `treelab_so_lieu_thuc_nghiem.csv` (xuất từ tab Thực nghiệm của `index.html`).
+3. Nhấn **Tải toàn bộ 14 ảnh PNG** để xuất lại toàn bộ đồ thị riêng cho từng cây (`BST`, `AVL`, `RBT`, `Splay`), đồ thị so sánh chung (thời gian, số phép toán) và đồ thị chiều cao.
+
+### 3. Môi trường & Cấu hình thực nghiệm
+- **Hệ điều hành:** Windows
+- **Ngôn ngữ / Runtime:** Vanilla JavaScript (ES6+), chạy trực tiếp trên trình duyệt (hoặc Node.js cho `generate_tests.js`).
+- **Trình duyệt & Phần cứng đo CSV:** *(Điền thông tin máy/trình duyệt thực tế khi đo, ví dụ: Chrome/Edge phiên bản ..., CPU ..., RAM ...)*
