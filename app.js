@@ -3873,9 +3873,32 @@
 
   // -------------------- 4. SINH BỘ TEST & KIỂM THỬ TỰ ĐỘNG --------------------
   function initTestAndGenerator() {
+    const genNSelect = $('#ext-gen-n');
+    const genNCustom = $('#ext-gen-n-custom');
+
+    function resolveGeneratorSize() {
+      if (genNSelect.value === 'custom') {
+        const raw = Math.floor(Number(genNCustom.value));
+        if (!Number.isFinite(raw) || raw < 1) {
+          $('#ext-gen-preview').textContent = 'Vui lòng nhập kích thước n là số nguyên dương (>= 1).';
+          genNCustom.focus();
+          return null;
+        }
+        return raw;
+      }
+      return Number(genNSelect.value) || 1000;
+    }
+
+    genNSelect.addEventListener('change', () => {
+      const isCustom = genNSelect.value === 'custom';
+      genNCustom.classList.toggle('hidden', !isCustom);
+      if (isCustom) genNCustom.focus();
+    });
+
     $('#ext-btn-download-txt').addEventListener('click', () => {
       const seed = Number($('#ext-gen-seed').value) || 20260707;
-      const n = Number($('#ext-gen-n').value) || 1000;
+      const n = resolveGeneratorSize();
+      if (n === null) return;
       const dist = $('#ext-gen-dist').value;
       const data = generateDataset(n, dist, seed);
 
@@ -3894,7 +3917,9 @@
 
     $('#ext-btn-load-viz').addEventListener('click', () => {
       const seed = Number($('#ext-gen-seed').value) || 20260707;
-      const n = Math.min(200, Number($('#ext-gen-n').value) || 20);
+      const rawN = resolveGeneratorSize();
+      if (rawN === null) return;
+      const n = Math.min(200, rawN);
       const dist = $('#ext-gen-dist').value;
       const data = generateDataset(n, dist, seed);
 
