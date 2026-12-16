@@ -3917,9 +3917,8 @@
 
     $('#ext-btn-load-viz').addEventListener('click', () => {
       const seed = Number($('#ext-gen-seed').value) || 20260707;
-      const rawN = resolveGeneratorSize();
-      if (rawN === null) return;
-      const n = Math.min(200, rawN);
+      const n = resolveGeneratorSize();
+      if (n === null) return;
       const dist = $('#ext-gen-dist').value;
       const data = generateDataset(n, dist, seed);
 
