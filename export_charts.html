@@ -2,105 +2,347 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <title>Xuất 14 Đồ Thị PNG Từ CSV</title>
+  <title>Xuất 14 Đồ Thị PNG từ CSV (Gói 1 File ZIP)</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <style>
-    body { font-family: Arial, sans-serif; max-width: 960px; margin: 24px auto; padding: 0 16px; }
-    .box { border: 2px solid #222; padding: 16px; margin-bottom: 20px; background: #f9fafb; }
-    button { padding: 10px 18px; font-size: 15px; font-weight: bold; cursor: pointer; background: #2036d6; color: #fff; border: none; }
+    body { font-family: Arial, sans-serif; max-width: 960px; margin: 24px auto; color: #1f2937; }
+    .box { border: 2px solid #222; padding: 16px; margin-bottom: 28px; background: #fff; }
+    button { padding: 10px 18px; font-size: 15px; font-weight: bold; cursor: pointer; background: #16a34a; color: #fff; border: none; border-radius: 4px; }
     button:disabled { background: #9ca3af; cursor: not-allowed; }
     canvas { border: 1px solid #ccc; margin: 10px 0; max-width: 100%; display: block; }
+    .chart-card { border: 1px solid #d1d5db; padding: 14px; margin-bottom: 22px; background: #fafafa; }
+    .chart-title { font-weight: bold; margin-bottom: 8px; font-size: 15px; }
+    .btn-single { background: #2563eb; padding: 6px 12px; font-size: 13px; margin-top: 6px; }
   </style>
 </head>
 <body>
   <div class="box">
     <h2>Công cụ xuất toàn bộ 14 đồ thị PNG từ file CSV thô</h2>
-    <p>Chọn file <b>treelab_so_lieu_thuc_nghiem.csv</b> xuất từ web TreeLab:</p>
+    <p>Tự động đọc file <b>treelab_so_lieu_thuc_nghiem.csv</b> cùng thư mục hoặc chọn thủ công:</p>
     <input type="file" id="csvFile" accept=".csv" />
-    <button id="btnDownloadAll" disabled>Tải toàn bộ 14 ảnh PNG</button>
-    <p id="status">Chưa nạp file CSV.</p>
+    <button id="btnDownloadAll" disabled>Tải 1 file ZIP (gồm 14 ảnh PNG)</button>
+    <p id="status">Đang kiểm tra file treelab_so_lieu_thuc_nghiem.csv...</p>
   </div>
   <div id="preview"></div>
 
   <script>
     const charts = [];
 
+    const TREES = ['BST', 'AVL', 'RB', 'Splay'];
+    const TREE_LABELS = { BST: 'BST', AVL: 'AVL', RB: 'Red-Black', Splay: 'Splay' };
+    const COLORS = {
+      BST: '#dc2626',
+      AVL: '#16a34a',
+      RB: '#2563eb',
+      Splay: '#d97706'
+    };
+
+    const DATASETS = [
+      { key: 'random', label: 'Ngẫu nhiên (Random)' },
+      { key: 'sorted', label: 'Tăng dần (Sorted)' },
+      { key: 'reverse', label: 'Giảm dần (Reverse)' },
+      { key: 'skewed', label: 'Lệch cục bộ (Skewed 80/20)' }
+    ];
+
+    const METRICS = [
+      { key: 'height', label: 'Chiều cao cây (Height)', unit: 'tầng' },
+      { key: 'time_ms', label: 'Thời gian thực thi (ms)', unit: 'ms' },
+      { key: 'comp', label: 'Số phép so sánh khóa', unit: 'lần' }
+    ];
+
+    function normalizeDataset(raw) {
+      const s = (raw || '').toLowerCase();
+      if (s.includes('rand')) return 'random';
+      if (s.includes('rev')) return 'reverse';
+      if (s.includes('sort') || s.includes('asc')) return 'sorted';
+      if (s.includes('skew') || s.includes('80')) return 'skewed';
+      return s;
+    }
+
+    function normalizeTree(raw) {
+      const s = (raw || '').toLowerCase();
+      if (s.includes('avl')) return 'AVL';
+      if (s.includes('rb') || s.includes('red')) return 'RB';
+      if (s.includes('splay')) return 'Splay';
+      if (s.includes('bst')) return 'BST';
+      return raw;
+    }
+
+    function drawLineChart(title, subtitle, ns, seriesMap, yLabel) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 900;
+      canvas.height = 460;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const pad = { top: 68, right: 150, bottom: 60, left: 82 };
+      const plotW = canvas.width - pad.left - pad.right;
+      const plotH = canvas.height - pad.top - pad.bottom;
+
+      ctx.fillStyle = '#111827';
+      ctx.font = 'bold 17px Arial';
+      ctx.fillText(title, pad.left, 28);
+      ctx.fillStyle = '#4b5563';
+      ctx.font = '13px Arial';
+      ctx.fillText(subtitle, pad.left, 48);
+
+      let maxY = 0;
+      TREES.forEach(t => {
+        ns.forEach(n => {
+          const v = seriesMap[t]?.[n];
+          if (typeof v === 'number' && !isNaN(v) && v > maxY) maxY = v;
+        });
+      });
+      if (maxY <= 0) maxY = 1;
+      maxY *= 1.12;
+
+      const gridLines = 5;
+      ctx.strokeStyle = '#e5e7eb';
+      ctx.lineWidth = 1;
+      ctx.font = '12px Arial';
+      ctx.fillStyle = '#374151';
+      ctx.textAlign = 'right';
+      for (let i = 0; i <= gridLines; i++) {
+        const yVal = (maxY / gridLines) * i;
+        const y = pad.top + plotH - (plotH * i) / gridLines;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(pad.left + plotW, y);
+        ctx.stroke();
+
+        const labelText = yVal >= 100 ? Math.round(yVal).toLocaleString('vi-VN') : yVal.toFixed(2);
+        ctx.fillText(labelText, pad.left - 10, y + 4);
+      }
+
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(pad.left, pad.top);
+      ctx.lineTo(pad.left, pad.top + plotH);
+      ctx.lineTo(pad.left + plotW, pad.top + plotH);
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#374151';
+      ns.forEach((n, idx) => {
+        const x = ns.length === 1
+          ? pad.left + plotW / 2
+          : pad.left + (plotW * idx) / (ns.length - 1);
+        ctx.fillText(`n=${n.toLocaleString('vi-VN')}`, x, pad.top + plotH + 22);
+      });
+
+      ctx.font = 'bold 12px Arial';
+      ctx.fillText('Kích thước dữ liệu (n)', pad.left + plotW / 2, canvas.height - 14);
+      ctx.save();
+      ctx.translate(20, pad.top + plotH / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText(yLabel, 0, 0);
+      ctx.restore();
+
+      TREES.forEach((tree, tIdx) => {
+        ctx.strokeStyle = COLORS[tree];
+        ctx.fillStyle = COLORS[tree];
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        let started = false;
+
+        ns.forEach((n, idx) => {
+          const val = seriesMap[tree]?.[n];
+          if (typeof val !== 'number' || isNaN(val)) return;
+          const x = ns.length === 1
+            ? pad.left + plotW / 2
+            : pad.left + (plotW * idx) / (ns.length - 1);
+          const y = pad.top + plotH - (val / maxY) * plotH;
+
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        });
+        ctx.stroke();
+
+        ns.forEach((n, idx) => {
+          const val = seriesMap[tree]?.[n];
+          if (typeof val !== 'number' || isNaN(val)) return;
+          const x = ns.length === 1
+            ? pad.left + plotW / 2
+            : pad.left + (plotW * idx) / (ns.length - 1);
+          const y = pad.top + plotH - (val / maxY) * plotH;
+          ctx.beginPath();
+          ctx.arc(x, y, 4, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        const lx = pad.left + plotW + 18;
+        const ly = pad.top + 20 + tIdx * 28;
+        ctx.fillRect(lx, ly - 8, 16, 4);
+        ctx.textAlign = 'left';
+        ctx.font = 'bold 13px Arial';
+        ctx.fillText(TREE_LABELS[tree], lx + 24, ly - 2);
+      });
+
+      return canvas;
+    }
+
+    function processCSV(text, sourceName = 'treelab_so_lieu_thuc_nghiem.csv') {
+      const lines = text.trim().split(/\r?\n/).slice(1).filter(Boolean);
+      if (!lines.length) {
+        document.getElementById('status').textContent = 'File CSV trống hoặc sai định dạng.';
+        return;
+      }
+
+      const agg = {};
+      const nSet = new Set();
+
+      lines.forEach(line => {
+        const parts = line.split(',').map(s => s.trim());
+        if (parts.length < 7) return;
+        const [trial, rawDataset, rawN, rawTree, rawHeight, rawTime, rawComp, rawAssign, rawRot] = parts;
+
+        const dataset = normalizeDataset(rawDataset);
+        const tree = normalizeTree(rawTree);
+        const n = Number(rawN);
+        if (!n || !TREES.includes(tree)) return;
+        nSet.add(n);
+
+        const metricsVal = {
+          height: Number(rawHeight),
+          time_ms: Number(rawTime),
+          comp: Number(rawComp),
+          rot: Number(rawRot || 0)
+        };
+
+        Object.entries(metricsVal).forEach(([mKey, val]) => {
+          if (isNaN(val)) return;
+          agg[dataset] ??= {};
+          agg[dataset][mKey] ??= {};
+          agg[dataset][mKey][tree] ??= {};
+          agg[dataset][mKey][tree][n] ??= { sum: 0, count: 0 };
+          agg[dataset][mKey][tree][n].sum += val;
+          agg[dataset][mKey][tree][n].count += 1;
+        });
+      });
+
+      const ns = Array.from(nSet).sort((a, b) => a - b);
+      const getAvgMap = (dsKey, mKey) => {
+        const res = {};
+        TREES.forEach(t => {
+          res[t] = {};
+          ns.forEach(n => {
+            const cell = agg[dsKey]?.[mKey]?.[t]?.[n];
+            if (cell && cell.count > 0) res[t][n] = cell.sum / cell.count;
+          });
+        });
+        return res;
+      };
+
+      charts.length = 0;
+      const preview = document.getElementById('preview');
+      preview.innerHTML = '';
+
+      let idx = 1;
+      DATASETS.forEach(ds => {
+        METRICS.forEach(m => {
+          const filename = `bieu_do_${String(idx).padStart(2, '0')}_${ds.key}_${m.key}.png`;
+          const title = `Hình ${idx}: ${m.label} — Tập dữ liệu ${ds.label}`;
+          const subtitle = `So sánh trung bình giữa BST, AVL, Red-Black và Splay Tree`;
+          const canvas = drawLineChart(title, subtitle, ns, getAvgMap(ds.key, m.key), `${m.label} (${m.unit})`);
+          charts.push({ filename, title, canvas });
+          idx++;
+        });
+      });
+
+      ['random', 'sorted'].forEach(dsKey => {
+        const dsLabel = DATASETS.find(d => d.key === dsKey)?.label || dsKey;
+        const filename = `bieu_do_${String(idx).padStart(2, '0')}_${dsKey}_rotations.png`;
+        const title = `Hình ${idx}: Số phép xoay cây (Rotations) — Tập dữ liệu ${dsLabel}`;
+        const subtitle = `So sánh chi phí tái cân bằng giữa các cấu trúc cây`;
+        const canvas = drawLineChart(title, subtitle, ns, getAvgMap(dsKey, 'rot'), 'Số phép xoay (lần)');
+        charts.push({ filename, title, canvas });
+        idx++;
+      });
+
+      charts.forEach(item => {
+        const card = document.createElement('div');
+        card.className = 'chart-card';
+
+        const heading = document.createElement('div');
+        heading.className = 'chart-title';
+        heading.textContent = `${item.title} (${item.filename})`;
+
+        const btn = document.createElement('button');
+        btn.className = 'btn-single';
+        btn.textContent = `Tải riêng ${item.filename}`;
+        btn.onclick = () => downloadCanvas(item.canvas, item.filename);
+
+        card.appendChild(heading);
+        card.appendChild(item.canvas);
+        card.appendChild(btn);
+        preview.appendChild(card);
+      });
+
+      document.getElementById('btnDownloadAll').disabled = false;
+      document.getElementById('status').textContent =
+        `Đã nạp tự động từ "${sourceName}" (${lines.length} dòng dữ liệu) và vẽ xong ${charts.length} đồ thị!`;
+    }
+
+    function downloadCanvas(canvas, filename) {
+      const link = document.createElement('a');
+      link.download = filename;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    }
+
+    // Đóng gói tất cả 14 ảnh PNG vào 1 file ZIP duy nhất
+    document.getElementById('btnDownloadAll').addEventListener('click', async () => {
+      if (typeof JSZip === 'undefined') {
+        alert('Chưa tải được thư viện JSZip (kiểm tra kết nối mạng)!');
+        return;
+      }
+
+      const btn = document.getElementById('btnDownloadAll');
+      btn.disabled = true;
+      btn.textContent = 'Đang nén 14 ảnh vào file ZIP...';
+
+      const zip = new JSZip();
+      for (const item of charts) {
+        const base64Data = item.canvas.toDataURL('image/png').split(',')[1];
+        zip.file(item.filename, base64Data, { base64: true });
+      }
+
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = '14_bieu_do_treelab.zip';
+      link.click();
+      URL.revokeObjectURL(link.href);
+
+      btn.disabled = false;
+      btn.textContent = 'Tải 1 file ZIP (gồm 14 ảnh PNG)';
+    });
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      try {
+        const res = await fetch('./treelab_so_lieu_thuc_nghiem.csv?t=' + Date.now());
+        if (!res.ok) throw new Error('Không tìm thấy file mặc định');
+        const text = await res.text();
+        processCSV(text, 'treelab_so_lieu_thuc_nghiem.csv');
+      } catch (err) {
+        document.getElementById('status').textContent =
+          'Chưa tự nạp được file mặc định (hãy chạy qua Live Preview hoặc bấm Choose File để chọn thủ công).';
+      }
+    });
+
     document.getElementById('csvFile').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file) return;
       const text = await file.text();
-      const lines = text.trim().split(/\r?\n/).slice(1);
-      const rows = lines.map(line => {
-        const [trial, dataset, n, tree, height, time_ms, comp, assign, rot, total_ops] = line.split(',');
-        return {
-          dataset,
-          n: Number(n),
-          tree,
-          height: Number(height),
-          time_ms: Number(time_ms),
-          total_ops: Number(total_ops)
-        };
-      });
-
-      buildAllCharts(rows);
-      document.getElementById('btnDownloadAll').disabled = false;
-      document.getElementById('status').textContent = `Đã tạo xong ${charts.length} đồ thị PNG. Bấm "Tải toàn bộ 14 ảnh PNG" hoặc chuột phải lưu từng ảnh.`;
+      processCSV(text, file.name);
     });
-
-    document.getElementById('btnDownloadAll').addEventListener('click', () => {
-      charts.forEach((item, idx) => {
-        setTimeout(() => {
-          const a = document.createElement('a');
-          a.href = item.canvas.toDataURL('image/png');
-          a.download = item.filename;
-          a.click();
-        }, idx * 250);
-      });
-    });
-
-    function avgByN(rows, dist, tree, field) {
-      const map = new Map();
-      rows.filter(r => r.dataset === dist && r.tree === tree).forEach(r => {
-        if (!map.has(r.n)) map.set(r.n, []);
-        map.get(r.n).push(r[field]);
-      });
-      return Array.from(map.entries())
-        .sort((a, b) => a[0] - b[0])
-        .map(([n, vals]) => ({ n, val: vals.reduce((s, x) => s + x, 0) / vals.length }));
-    }
-
-    function drawChart(filename, title, yLabel, sizes, seriesList, useLogY = false) {
-      const canvas = document.createElement('canvas');
-      canvas.width = 900;
-      canvas.height = 500;
-      const ctx = canvas.getContext('2d');
-
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, 900, 500);
-
-      const pad = { top: 65, right: 35, bottom: 55, left: 85 };
-      const W = 900 - pad.left - pad.right;
-      const H = 500 - pad.top - pad.bottom;
-
-      const mapY = v => useLogY ? Math.log10(Math.max(0.01, v)) : v;
-      let minV = useLogY ? Infinity : 0;
-      let maxV = -Infinity;
-
-      seriesList.forEach(s => s.pts.forEach(p => {
-        const y = mapY(p.val);
-        if (y < minV) minV = y;
-        if (y > maxV) maxV = y;
-      }));
-      if (!useLogY) minV = 0;
-      maxV = maxV * 1.12 || 10;
-
-      const xOf = idx => pad.left + (idx / (sizes.length - 1)) * W;
-      const yOf = val => pad.top + H - ((mapY(val) - minV) / (maxV - minV)) * H;
-
-      ctx.strokeStyle = '#e5e7eb';
-      ctx.fillStyle = '#111827';
-      ctx.font = '13px Arial';
-      ctx.textAlign = 'right';
-      for (let i = 0; i <= 5; i++) {
-        const r = i / 5;
-        const y = pad.top + H - r * H;
-        const v = minV + r *
+  </script>
+</body>
+</html>
