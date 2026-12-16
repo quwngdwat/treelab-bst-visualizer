@@ -95,3 +95,14 @@ Script dùng `SEED = 20260707` và chạy qua 9 mức `SIZES = [100, 250, 500, 1
 1. Mở tệp `export_charts.html` bằng trình duyệt.
 2. Chọn tệp `treelab_so_lieu_thuc_nghiem.csv` (hoặc file `.csv` mới bạn vừa xuất từ tab Thực nghiệm).
 3. Bấm **Tải toàn bộ 14 ảnh PNG** để lưu lại các biểu đồ riêng cho từng cây (`BST`, `AVL`, `RBT`, `Splay`), biểu đồ so sánh chung (thời gian, số phép toán) và biểu đồ chiều cao.
+
+---
+
+## Nguồn tham khảo xây dựng web
+
+Trong quá trình thiết kế giao diện và cách mô phỏng thuật toán trên web, tụi mình có tham khảo từ một số trang và mã nguồn mở sau:
+
+- **VisuAlgo** (S. Halim): https://visualgo.net/en — tham khảo cách tổ chức luồng trực quan hóa từng bước, thanh tua tiến độ (playback) và phần hiển thị mã giả bôi sáng theo dòng đang chạy.
+- **dsa-visualizer** (saifbinyusuf): https://github.com/saifbinyusuf/dsa-visualizer — tham khảo cách bố cục trình mô phỏng cấu trúc dữ liệu cây và xử lý tương tác trên trình duyệt.
+- **retro8-ui** (regiszaum): https://github.com/regiszaum/retro8-ui/ — tham khảo phong cách giao diện 8-bit retro (khung cửa sổ, nút bấm viền cứng và phối màu).
+
