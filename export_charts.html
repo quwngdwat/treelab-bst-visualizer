@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <title>Xuất 14 Đồ Thị PNG từ CSV (Gói 1 File ZIP)</title>
+  <title>Xuất 14 Đồ Thị PNG Chuẩn Gốc (900x500)</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <style>
     body { font-family: Arial, sans-serif; max-width: 960px; margin: 24px auto; color: #1f2937; }
@@ -17,10 +17,10 @@
 </head>
 <body>
   <div class="box">
-    <h2>Công cụ xuất toàn bộ 14 đồ thị PNG từ file CSV thô</h2>
-    <p>Tự động đọc file <b>treelab_so_lieu_thuc_nghiem.csv</b> cùng thư mục hoặc chọn thủ công:</p>
+    <h2>Công cụ xuất bộ 14 đồ thị PNG chuẩn gốc (900×500)</h2>
+    <p>Tự động nạp <b>treelab_so_lieu_thuc_nghiem.csv</b> cùng thư mục hoặc chọn thủ công:</p>
     <input type="file" id="csvFile" accept=".csv" />
-    <button id="btnDownloadAll" disabled>Tải 1 file ZIP (gồm 14 ảnh PNG)</button>
+    <button id="btnDownloadAll" disabled>Tải 1 file ZIP (14 ảnh PNG)</button>
     <p id="status">Đang kiểm tra file treelab_so_lieu_thuc_nghiem.csv...</p>
   </div>
   <div id="preview"></div>
@@ -28,80 +28,108 @@
   <script>
     const charts = [];
 
-    const TREES = ['BST', 'AVL', 'RB', 'Splay'];
-    const TREE_LABELS = { BST: 'BST', AVL: 'AVL', RB: 'Red-Black', Splay: 'Splay' };
-    const COLORS = {
-      BST: '#dc2626',
+    // Đúng thứ tự & màu sắc như ảnh gốc (BST xanh dương, AVL xanh lá, Đỏ-Đen đỏ, Splay cam)
+    const TREES = ['BST', 'AVL', 'RBT', 'Splay'];
+    const TREE_LABELS = {
+      BST: 'BST thường',
+      AVL: 'Cây AVL',
+      RBT: 'Cây Đỏ-Đen',
+      Splay: 'Cây Splay'
+    };
+    const TREE_COLORS = {
+      BST: '#2563eb',
       AVL: '#16a34a',
-      RB: '#2563eb',
-      Splay: '#d97706'
+      RBT: '#dc2626',
+      Splay: '#f97316'
     };
 
-    const DATASETS = [
-      { key: 'random', label: 'Ngẫu nhiên (Random)' },
-      { key: 'sorted', label: 'Tăng dần (Sorted)' },
-      { key: 'reverse', label: 'Giảm dần (Reverse)' },
-      { key: 'skewed', label: 'Lệch cục bộ (Skewed 80/20)' }
-    ];
-
-    const METRICS = [
-      { key: 'height', label: 'Chiều cao cây (Height)', unit: 'tầng' },
-      { key: 'time_ms', label: 'Thời gian thực thi (ms)', unit: 'ms' },
-      { key: 'comp', label: 'Số phép so sánh khóa', unit: 'lần' }
-    ];
+    function removeAccents(str) {
+      return (str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase()
+        .trim();
+    }
 
     function normalizeDataset(raw) {
-      const s = (raw || '').toLowerCase();
-      if (s.includes('rand')) return 'random';
-      if (s.includes('rev')) return 'reverse';
-      if (s.includes('sort') || s.includes('asc')) return 'sorted';
-      if (s.includes('skew') || s.includes('80')) return 'skewed';
+      const s = removeAccents(raw);
+      if (s.includes('rand') || s.includes('ngau nhien')) return 'random';
+      if (s.includes('sort') || s.includes('asc') || s.includes('tang')) return 'sorted';
       return s;
     }
 
     function normalizeTree(raw) {
-      const s = (raw || '').toLowerCase();
+      const s = removeAccents(raw);
       if (s.includes('avl')) return 'AVL';
-      if (s.includes('rb') || s.includes('red')) return 'RB';
+      if (s.includes('rb') || s.includes('red') || s.includes('do den') || s.includes('do-den')) return 'RBT';
       if (s.includes('splay')) return 'Splay';
       if (s.includes('bst')) return 'BST';
       return raw;
     }
 
-    function drawLineChart(title, subtitle, ns, seriesMap, yLabel) {
+    // Vẽ biểu đồ chuẩn 900x500 giống hệt ảnh gốc
+    function drawChart(title, ns, seriesList, yLabel) {
       const canvas = document.createElement('canvas');
       canvas.width = 900;
-      canvas.height = 460;
+      canvas.height = 500;
       const ctx = canvas.getContext('2d');
 
+      // Nền trắng
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      const pad = { top: 68, right: 150, bottom: 60, left: 82 };
+      const pad = { top: 82, right: 36, bottom: 58, left: 78 };
       const plotW = canvas.width - pad.left - pad.right;
       const plotH = canvas.height - pad.top - pad.bottom;
 
+      // 1. Tiêu đề chính căn giữa
       ctx.fillStyle = '#111827';
-      ctx.font = 'bold 17px Arial';
-      ctx.fillText(title, pad.left, 28);
-      ctx.fillStyle = '#4b5563';
-      ctx.font = '13px Arial';
-      ctx.fillText(subtitle, pad.left, 48);
+      ctx.font = 'bold 16px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText(title, canvas.width / 2, 28);
 
+      // 2. Chú thích (Legend) xếp ngang 1 hàng ngay dưới tiêu đề
+      ctx.font = '12px Arial';
+      const itemWidths = seriesList.map(s => 26 + ctx.measureText(s.label).width + 18);
+      const totalLegendW = itemWidths.reduce((a, b) => a + b, 0) - 18;
+      let curX = (canvas.width - totalLegendW) / 2;
+      const legendY = 52;
+
+      seriesList.forEach((s, idx) => {
+        ctx.save();
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = s.dashed ? 2 : 3;
+        if (s.dashed) ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(curX, legendY - 4);
+        ctx.lineTo(curX + 20, legendY - 4);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = '#374151';
+        ctx.textAlign = 'left';
+        ctx.fillText(s.label, curX + 26, legendY);
+        curX += itemWidths[idx];
+      });
+
+      // Tính maxY từ tất cả các đường
       let maxY = 0;
-      TREES.forEach(t => {
+      seriesList.forEach(s => {
         ns.forEach(n => {
-          const v = seriesMap[t]?.[n];
+          const v = s.data?.[n];
           if (typeof v === 'number' && !isNaN(v) && v > maxY) maxY = v;
         });
       });
       if (maxY <= 0) maxY = 1;
-      maxY *= 1.12;
+      maxY *= 1.08;
 
+      // 3. Lưới ngang 5 khoảng & nhãn trục Y
       const gridLines = 5;
       ctx.strokeStyle = '#e5e7eb';
       ctx.lineWidth = 1;
-      ctx.font = '12px Arial';
+      ctx.font = '11px Arial';
       ctx.fillStyle = '#374151';
       ctx.textAlign = 'right';
       for (let i = 0; i <= gridLines; i++) {
@@ -112,48 +140,57 @@
         ctx.lineTo(pad.left + plotW, y);
         ctx.stroke();
 
-        const labelText = yVal >= 100 ? Math.round(yVal).toLocaleString('vi-VN') : yVal.toFixed(2);
-        ctx.fillText(labelText, pad.left - 10, y + 4);
+        const labelText = maxY >= 500 ? Math.round(yVal).toString() : yVal.toFixed(2);
+        ctx.fillText(labelText, pad.left - 8, y + 4);
       }
 
+      // 4. Khung trục tọa độ
       ctx.strokeStyle = '#111827';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(pad.left, pad.top);
       ctx.lineTo(pad.left, pad.top + plotH);
       ctx.lineTo(pad.left + plotW, pad.top + plotH);
       ctx.stroke();
 
+      // 5. Nhãn trục X (số thuần: 100, 250, 500...)
       ctx.textAlign = 'center';
       ctx.fillStyle = '#374151';
+      ctx.font = '11px Arial';
       ns.forEach((n, idx) => {
         const x = ns.length === 1
           ? pad.left + plotW / 2
           : pad.left + (plotW * idx) / (ns.length - 1);
-        ctx.fillText(`n=${n.toLocaleString('vi-VN')}`, x, pad.top + plotH + 22);
+        ctx.fillText(String(n), x, pad.top + plotH + 20);
       });
 
+      // Tên trục X & trục Y
       ctx.font = 'bold 12px Arial';
-      ctx.fillText('Kích thước dữ liệu (n)', pad.left + plotW / 2, canvas.height - 14);
+      ctx.fillStyle = '#111827';
+      ctx.fillText('Kích thước đầu vào (n)', pad.left + plotW / 2, canvas.height - 14);
+
       ctx.save();
       ctx.translate(20, pad.top + plotH / 2);
       ctx.rotate(-Math.PI / 2);
       ctx.fillText(yLabel, 0, 0);
       ctx.restore();
 
-      TREES.forEach((tree, tIdx) => {
-        ctx.strokeStyle = COLORS[tree];
-        ctx.fillStyle = COLORS[tree];
-        ctx.lineWidth = 2.5;
+      // 6. Vẽ từng đường dữ liệu
+      seriesList.forEach(s => {
+        ctx.save();
+        ctx.strokeStyle = s.color;
+        ctx.fillStyle = s.color;
+        ctx.lineWidth = s.dashed ? 1.8 : 2.2;
+        if (s.dashed) ctx.setLineDash([5, 4]);
+
         ctx.beginPath();
         let started = false;
-
-        ns.forEach((n, idx) => {
-          const val = seriesMap[tree]?.[n];
+        ns.forEach((n, nIdx) => {
+          const val = s.data?.[n];
           if (typeof val !== 'number' || isNaN(val)) return;
           const x = ns.length === 1
             ? pad.left + plotW / 2
-            : pad.left + (plotW * idx) / (ns.length - 1);
+            : pad.left + (plotW * nIdx) / (ns.length - 1);
           const y = pad.top + plotH - (val / maxY) * plotH;
 
           if (!started) {
@@ -165,24 +202,22 @@
         });
         ctx.stroke();
 
-        ns.forEach((n, idx) => {
-          const val = seriesMap[tree]?.[n];
-          if (typeof val !== 'number' || isNaN(val)) return;
-          const x = ns.length === 1
-            ? pad.left + plotW / 2
-            : pad.left + (plotW * idx) / (ns.length - 1);
-          const y = pad.top + plotH - (val / maxY) * plotH;
-          ctx.beginPath();
-          ctx.arc(x, y, 4, 0, Math.PI * 2);
-          ctx.fill();
-        });
-
-        const lx = pad.left + plotW + 18;
-        const ly = pad.top + 20 + tIdx * 28;
-        ctx.fillRect(lx, ly - 8, 16, 4);
-        ctx.textAlign = 'left';
-        ctx.font = 'bold 13px Arial';
-        ctx.fillText(TREE_LABELS[tree], lx + 24, ly - 2);
+        // Điểm tròn chỉ vẽ trên đường thực nghiệm (không vẽ trên đường nét đứt lý thuyết)
+        if (!s.dashed) {
+          ctx.setLineDash([]);
+          ns.forEach((n, nIdx) => {
+            const val = s.data?.[n];
+            if (typeof val !== 'number' || isNaN(val)) return;
+            const x = ns.length === 1
+              ? pad.left + plotW / 2
+              : pad.left + (plotW * nIdx) / (ns.length - 1);
+            const y = pad.top + plotH - (val / maxY) * plotH;
+            ctx.beginPath();
+            ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          });
+        }
+        ctx.restore();
       });
 
       return canvas;
@@ -201,69 +236,152 @@
       lines.forEach(line => {
         const parts = line.split(',').map(s => s.trim());
         if (parts.length < 7) return;
-        const [trial, rawDataset, rawN, rawTree, rawHeight, rawTime, rawComp, rawAssign, rawRot] = parts;
+        const [trial, rawDataset, rawN, rawTree, rawHeight, rawTime, rawComp, rawAssign, rawRot, rawTotal] = parts;
 
         const dataset = normalizeDataset(rawDataset);
         const tree = normalizeTree(rawTree);
         const n = Number(rawN);
-        if (!n || !TREES.includes(tree)) return;
+        if (!n || !TREES.includes(tree) || !['random', 'sorted'].includes(dataset)) return;
+
         nSet.add(n);
+
+        const comp = Number(rawComp) || 0;
+        const assign = Number(rawAssign) || 0;
+        const rot = Number(rawRot) || 0;
+        const total = rawTotal !== undefined && rawTotal !== '' ? Number(rawTotal) : (comp + assign + rot);
 
         const metricsVal = {
           height: Number(rawHeight),
           time_ms: Number(rawTime),
-          comp: Number(rawComp),
-          rot: Number(rawRot || 0)
+          comp,
+          assign,
+          rot,
+          total
         };
 
         Object.entries(metricsVal).forEach(([mKey, val]) => {
           if (isNaN(val)) return;
           agg[dataset] ??= {};
-          agg[dataset][mKey] ??= {};
-          agg[dataset][mKey][tree] ??= {};
-          agg[dataset][mKey][tree][n] ??= { sum: 0, count: 0 };
-          agg[dataset][mKey][tree][n].sum += val;
-          agg[dataset][mKey][tree][n].count += 1;
+          agg[dataset][tree] ??= {};
+          agg[dataset][tree][mKey] ??= {};
+          agg[dataset][tree][mKey][n] ??= { sum: 0, count: 0 };
+          agg[dataset][tree][mKey][n].sum += val;
+          agg[dataset][tree][mKey][n].count += 1;
         });
       });
 
       const ns = Array.from(nSet).sort((a, b) => a - b);
-      const getAvgMap = (dsKey, mKey) => {
-        const res = {};
-        TREES.forEach(t => {
-          res[t] = {};
-          ns.forEach(n => {
-            const cell = agg[dsKey]?.[mKey]?.[t]?.[n];
-            if (cell && cell.count > 0) res[t][n] = cell.sum / cell.count;
-          });
+      const getAvg = (ds, tree, mKey) => {
+        const out = {};
+        ns.forEach(n => {
+          const c = agg[ds]?.[tree]?.[mKey]?.[n];
+          if (c && c.count > 0) out[n] = c.sum / c.count;
         });
-        return res;
+        return out;
       };
 
       charts.length = 0;
       const preview = document.getElementById('preview');
       preview.innerHTML = '';
 
-      let idx = 1;
+      const DATASETS = [
+        { key: 'random', label: 'Ngẫu nhiên (Random)' },
+        { key: 'sorted', label: 'Tăng dần (Sorted)' }
+      ];
+
+      // 1-2. chieu_cao_random.png & chieu_cao_sorted.png (có kèm đường nét đứt Lý thuyết log2(n))
       DATASETS.forEach(ds => {
-        METRICS.forEach(m => {
-          const filename = `bieu_do_${String(idx).padStart(2, '0')}_${ds.key}_${m.key}.png`;
-          const title = `Hình ${idx}: ${m.label} — Tập dữ liệu ${ds.label}`;
-          const subtitle = `So sánh trung bình giữa BST, AVL, Red-Black và Splay Tree`;
-          const canvas = drawLineChart(title, subtitle, ns, getAvgMap(ds.key, m.key), `${m.label} (${m.unit})`);
-          charts.push({ filename, title, canvas });
-          idx++;
+        const log2Theory = {};
+        ns.forEach(n => { log2Theory[n] = Math.log2(n); });
+
+        const series = [
+          ...TREES.map(t => ({
+            label: TREE_LABELS[t],
+            color: TREE_COLORS[t],
+            data: getAvg(ds.key, t, 'height')
+          })),
+          {
+            label: 'Lý thuyết log₂(n)',
+            color: '#111827',
+            dashed: true,
+            data: log2Theory
+          }
+        ];
+
+        charts.push({
+          filename: `chieu_cao_${ds.key}.png`,
+          title: `Chiều cao cây so với log₂(n) - ${ds.label}`,
+          canvas: drawChart(
+            `Chiều cao cây so với log₂(n) - ${ds.label}`,
+            ns,
+            series,
+            'Chiều cao cây (h)'
+          )
         });
       });
 
-      ['random', 'sorted'].forEach(dsKey => {
-        const dsLabel = DATASETS.find(d => d.key === dsKey)?.label || dsKey;
-        const filename = `bieu_do_${String(idx).padStart(2, '0')}_${dsKey}_rotations.png`;
-        const title = `Hình ${idx}: Số phép xoay cây (Rotations) — Tập dữ liệu ${dsLabel}`;
-        const subtitle = `So sánh chi phí tái cân bằng giữa các cấu trúc cây`;
-        const canvas = drawLineChart(title, subtitle, ns, getAvgMap(dsKey, 'rot'), 'Số phép xoay (lần)');
-        charts.push({ filename, title, canvas });
-        idx++;
+      // 3-4. chung_phep_toan_random.png & chung_phep_toan_sorted.png
+      DATASETS.forEach(ds => {
+        const series = TREES.map(t => ({
+          label: TREE_LABELS[t],
+          color: TREE_COLORS[t],
+          data: getAvg(ds.key, t, 'total')
+        }));
+        charts.push({
+          filename: `chung_phep_toan_${ds.key}.png`,
+          title: `Tổng số phép toán cơ bản - ${ds.label}`,
+          canvas: drawChart(
+            `Tổng số phép toán cơ bản - ${ds.label}`,
+            ns,
+            series,
+            'Số lượng phép toán'
+          )
+        });
+      });
+
+      // 5-6. chung_thoi_gian_random.png & chung_thoi_gian_sorted.png
+      DATASETS.forEach(ds => {
+        const series = TREES.map(t => ({
+          label: TREE_LABELS[t],
+          color: TREE_COLORS[t],
+          data: getAvg(ds.key, t, 'time_ms')
+        }));
+        charts.push({
+          filename: `chung_thoi_gian_${ds.key}.png`,
+          title: `Thời gian thực thi trung bình - ${ds.label}`,
+          canvas: drawChart(
+            `Thời gian thực thi trung bình - ${ds.label}`,
+            ns,
+            series,
+            'Thời gian thực thi (ms)'
+          )
+        });
+      });
+
+      // 7-14. 8 biểu đồ riêng từng cây: rieng_{avl,bst,rbt,splay}_{random,sorted}.png
+      const TREE_ORDER_FILES = ['AVL', 'BST', 'RBT', 'Splay'];
+      TREE_ORDER_FILES.forEach(treeKey => {
+        const filePrefix = treeKey.toLowerCase();
+        DATASETS.forEach(ds => {
+          const series = [
+            { label: 'So sánh khóa', color: '#2563eb', data: getAvg(ds.key, treeKey, 'comp') },
+            { label: 'Gán con trỏ', color: '#16a34a', data: getAvg(ds.key, treeKey, 'assign') }
+          ];
+          if (treeKey !== 'BST') {
+            series.push({ label: 'Xoay cây', color: '#dc2626', data: getAvg(ds.key, treeKey, 'rot') });
+          }
+
+          charts.push({
+            filename: `rieng_${filePrefix}_${ds.key}.png`,
+            title: `Chi tiết phép toán ${TREE_LABELS[treeKey]} - ${ds.label}`,
+            canvas: drawChart(
+              `Chi tiết phép toán ${TREE_LABELS[treeKey]} - ${ds.label}`,
+              ns,
+              series,
+              'Số lượng phép toán'
+            )
+          });
+        });
       });
 
       charts.forEach(item => {
@@ -272,7 +390,7 @@
 
         const heading = document.createElement('div');
         heading.className = 'chart-title';
-        heading.textContent = `${item.title} (${item.filename})`;
+        heading.textContent = `${item.filename} — ${item.title}`;
 
         const btn = document.createElement('button');
         btn.className = 'btn-single';
@@ -287,7 +405,7 @@
 
       document.getElementById('btnDownloadAll').disabled = false;
       document.getElementById('status').textContent =
-        `Đã nạp tự động từ "${sourceName}" (${lines.length} dòng dữ liệu) và vẽ xong ${charts.length} đồ thị!`;
+        `Đã nạp tự động từ "${sourceName}" (${lines.length} dòng) và tạo đủ đúng ${charts.length} ảnh chuẩn gốc!`;
     }
 
     function downloadCanvas(canvas, filename) {
@@ -297,7 +415,6 @@
       link.click();
     }
 
-    // Đóng gói tất cả 14 ảnh PNG vào 1 file ZIP duy nhất
     document.getElementById('btnDownloadAll').addEventListener('click', async () => {
       if (typeof JSZip === 'undefined') {
         alert('Chưa tải được thư viện JSZip (kiểm tra kết nối mạng)!');
@@ -317,12 +434,12 @@
       const blob = await zip.generateAsync({ type: 'blob' });
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
-      link.download = '14_bieu_do_treelab.zip';
+      link.download = 'charts.zip';
       link.click();
       URL.revokeObjectURL(link.href);
 
       btn.disabled = false;
-      btn.textContent = 'Tải 1 file ZIP (gồm 14 ảnh PNG)';
+      btn.textContent = 'Tải 1 file ZIP (14 ảnh PNG)';
     });
 
     window.addEventListener('DOMContentLoaded', async () => {
