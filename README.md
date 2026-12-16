@@ -6,6 +6,22 @@ Giao diện được làm theo kiểu hệ điều hành 8-bit cũ, dùng hai fo
 
 ---
 
+## Ảnh chụp màn hình
+
+**Trực quan hóa cây BST (chế độ SVG)**
+![Trực quan hóa SVG](screenshots/01-visualizer-svg.png)
+
+**Chế độ dữ liệu lớn 1.000 nút (Canvas 2D)**
+![Chế độ dữ liệu lớn Canvas 2D](screenshots/02-visualizer-large-canvas.png)
+
+**Bộ sinh dữ liệu Mulberry32 & Kiểm thử tự động (8/8 PASS)**
+![Kiểm thử tự động 8/8](screenshots/03-test-suite.png)
+
+**Thực nghiệm hiệu năng & Đồ thị so sánh**
+![Thực nghiệm và đồ thị](screenshots/04-benchmark-chart.png)
+
+---
+
 ## Cách chạy
 
 Vì toàn bộ dự án chỉ dùng HTML, CSS và JavaScript thuần nên bạn chỉ cần mở thẳng tệp `index.html` bằng Chrome, Edge hoặc Firefox là dùng được ngay.
@@ -73,6 +89,7 @@ visualizer-tree/
 ├── fonts/                          # Font Tiny5 và VT323 (.woff2) + file bản quyền
 ├── tests/                          # 45 tệp bộ test theo 9 kích thước + test_small_sample.txt
 ├── charts/                         # 14 biểu đồ PNG đã xuất từ số liệu thực nghiệm
+├── screenshots/                    # Ảnh chụp màn hình giao diện dùng cho README
 └── LeetCode/                       # Ảnh chụp màn hình các bài nộp LeetCode của thành viên
 ```
 
